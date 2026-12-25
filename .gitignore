@@ -1,0 +1,16 @@
+node_modules/
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.next/
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+dist/
+*.zip
+tmp/
+frontend/out/
+*.tsbuildinfo

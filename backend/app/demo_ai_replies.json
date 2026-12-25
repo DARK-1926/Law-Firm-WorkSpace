@@ -1,0 +1,16 @@
+{
+  "prepared": [
+    {
+      "selection": "The Seller’s aggregate liability under this agreement shall not exceed INR 3,000,000.",
+      "proposed_text": "The Seller’s total liability under this agreement is limited to INR 3,000,000."
+    }
+  ],
+  "phrase_rules": [
+    ["shall not exceed", "must not exceed"],
+    ["aggregate ", "total "],
+    ["pursuant to", "under"],
+    ["in accordance with", "under"],
+    ["hereby ", ""],
+    ["shall", "must"]
+  ]
+}

@@ -1,0 +1,125 @@
+"use client";
+import SpotlightLink from "../components/SpotlightLink";
+import { useEffect, useState } from "react";
+import { initials, tint } from "../lib/people";
+import { api, getToken, setToken } from "../lib/api";
+import CaseView from "../components/CaseView";
+import Editor from "../components/Editor";
+import ReviewScreen from "../components/ReviewScreen";
+
+const TEST_USERS = [
+  ["maya", "Maya Sen", "Partner - Mehta & Rao (Sahyadri + Aravali)", "Demo-Maya-2027!"],
+  ["arjun", "Arjun Rao", "Editor - Mehta & Rao (Sahyadri + Aravali)", "Demo-Arjun-2027!"],
+  ["nisha", "Nisha Verma", "Editor - Mehta & Rao (Sahyadri only)", "Demo-Nisha-2027!"],
+  ["kabir", "Kabir Das", "Invited reviewer (Sahyadri only)", "Demo-Kabir-2027!"],
+  ["leena", "Leena Shah", "Partner - Iyer & Menon (Malabar only)", "Demo-Leena-2027!"],
+];
+
+function Login({ onDone }: { onDone: () => void }) {
+  const [u, setU] = useState(""); const [p, setP] = useState(""); const [err, setErr] = useState("");
+  const submit = async (user: string, pass: string) => {
+    try { const r = await api("/api/login", { body: { username: user, password: pass } }); setToken(r.token); onDone(); }
+    catch (e: any) { setErr(e.message); }
+  };
+  return (
+    <div className="login">
+      <header className="band big">
+        <div className="logo" aria-hidden="true">W</div>
+        <h1>Draft, review,<br />approve.</h1>
+        <p>Legal document workspace. A local prototype: pick a test account to sign in.</p>
+      </header>
+      <section className="signin">
+      {err && <div className="banner danger" role="alert">{err}</div>}
+      {TEST_USERS.map(([un, name, role, pw]) => <button key={un} className="userbtn" onClick={() => submit(un, pw)}><span className="avatar" aria-hidden="true" style={{ background: tint(name) }}>{initials(name)}</span><b>{name}</b><span className="small">{role}</span></button>)}
+      <div className="or">or</div>
+      <div className="box loginForm"><input placeholder="username" aria-label="Username" value={u} onChange={(e) => setU(e.target.value)} /><input placeholder="password" aria-label="Password" type="password" value={p} onChange={(e) => setP(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit(u, p)} />
+        <button onClick={() => submit(u, p)}>Sign in</button></div>
+      </section>
+    </div>
+  );
+}
+
+// here, not inside a case: someone who has no case yet must still be able to accept
+function AcceptInvite({ onDone }: { onDone: () => void }) {
+  const linked = new URLSearchParams(window.location.hash.split("?")[1] || "").get("invite") || "";     // opened from an invitation link
+  const [token, setTok] = useState(linked); const [msg, setMsg] = useState("");
+  const accept = async () => {
+    try { await api("/api/invitations/accept", { body: { token: token.trim() } }); setTok(""); setMsg("Invitation accepted."); onDone(); }
+    catch (e: any) { setMsg(e.message); }
+  };
+  return (
+    <details className="more" open={!!linked}><summary>Have an invitation?</summary>
+      <div className="row"><input placeholder="paste invitation token" aria-label="Invitation token" value={token} onChange={(e) => setTok(e.target.value)} /><button className="ghost" onClick={accept}>Accept</button></div>
+      {msg && <div className="small" role="status">{msg}</div>}
+    </details>
+  );
+}
+
+function Cases({ me, go, onChanged }: { me: any; go: (h: string) => void; onChanged: () => void }) {
+  return (
+    <div className="shell">
+      <header className="band big"><h1>Your cases</h1><p>Only cases you currently have access to are listed. Anything else is simply not found.</p></header>
+      <div className="content">
+        {me.cases.length === 0 && <p className="empty">You have no case access.</p>}
+        <div className="list">
+          {me.cases.map((c: any, i: number) => <SpotlightLink key={c.id} className="item caseItem" href={`#/case/${c.id}/documents`}><span className="num">{String(i + 1).padStart(2, "0")}</span><span className="itemName"><b>{c.name}</b><span className="small">{c.code}, {c.client}, {c.firm}</span></span><span className="chip">{c.role.replace("_", " ")}</span></SpotlightLink>)}
+        </div>
+        <AcceptInvite onDone={onChanged} />
+      </div>
+    </div>
+  );
+}
+
+export default function Home() {
+  const [hash, setHash] = useState("");
+  const [me, setMe] = useState<any>(null);
+  const [ready, setReady] = useState(false);
+
+  const loadMe = async () => {
+    if (!getToken()) { setMe(null); setReady(true); return; }
+    // A dropped network or a restarting server is not a sign-out: keep the screen (and any unsent text) as it is.
+    // api() removes the token only when the server answers 401.
+    try { setMe(await api("/api/me")); } catch { if (!getToken()) setMe(null); }
+    setReady(true);
+  };
+  useEffect(() => {
+    const on = () => setHash(window.location.hash || "#/");
+    on(); window.addEventListener("hashchange", on); loadMe();
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  useEffect(() => { if (me) { const t = setInterval(loadMe, 6000); return () => clearInterval(t); } }, [!!me]);
+
+  const go = (h: string) => { window.location.hash = h; };
+  if (!ready) return null;
+  if (!me) return <Login onDone={() => { loadMe(); if (!window.location.hash.includes("invite=")) go("#/"); }} />;
+
+  // Unsent edits live only in this browser. Signing out removes them (shared computer), but never without asking.
+  const signOut = async () => {
+    const mine = Object.keys(localStorage).filter((k) => k.startsWith(`ws_unsent:${me.user.id}:`));
+    if (mine.length && !window.confirm("You have edits that were NOT saved to the server. They exist only in this browser.\n\nOK = sign out and DELETE them.\nCancel = stay signed in (copy the text, or reopen the draft so it can be sent).")) return;
+    try { await api("/api/logout", { method: "POST" }); } catch { /* */ }
+    mine.forEach((k) => localStorage.removeItem(k));
+    setToken(null); setMe(null); go("#/");
+  };
+
+  const path = hash.replace(/^#/, "").split("?")[0];
+  const parts = path.split("/").filter(Boolean);
+  let view: any;
+  if (parts[0] === "case") view = <CaseView key={parts[1]} caseId={parts[1]} tab={parts[2] || "documents"} me={me.user} go={go} />;
+  else if (parts[0] === "branch") view = <Editor key={parts[1]} branchId={parts[1]} me={me.user} go={go} />;
+  else if (parts[0] === "review") view = <ReviewScreen key={parts[1]} reviewId={parts[1]} me={me.user} go={go} />;
+  else view = <Cases me={me} go={go} onChanged={loadMe} />;
+
+  return (
+    <>
+      <header className="top">
+        <a href="#/" className="brand"><span className="logo" aria-hidden="true">W</span>Workspace</a>
+        <span className="small">{me.firm}</span>
+        <span className="grow" />
+        <span className="person"><span className="avatar" aria-hidden="true" style={{ background: tint(me.user.name) }}>{initials(me.user.name)}</span>{me.user.name}</span>
+        <button className="ghost" onClick={signOut}>Sign out</button>
+      </header>
+      <main className="screen" key={parts[0] + "/" + (parts[1] || "")}>{view}</main>
+    </>
+  );
+}
