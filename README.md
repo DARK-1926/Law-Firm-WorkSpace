@@ -4,6 +4,42 @@ One application, one URL, all five tasks plus the "connected check":
 private firm/case workspace, source-linked review table, real-time editor, branches with review and merge, and AI suggestions
 (demo mode, prepared replies). Design reasons are in [SPEC.md](SPEC.md).
 
+## Screenshots
+
+Taken from the demo, with test users and sample documents only.
+
+### Case documents, in folders
+
+![Case documents, in folders](docs/screenshots/documents.jpg)
+
+### Review table: each value opens the exact sentence in its source file
+
+![Review table: each value opens the exact sentence in its source file](docs/screenshots/review-table.jpg)
+
+### Two people editing the same draft, with comments
+
+![Two people editing the same draft, with comments](docs/screenshots/editor-comments.jpg)
+
+### Access removed while offline: the unsent words are refused but shown to the person
+
+![Access removed while offline: the unsent words are refused but shown to the person](docs/screenshots/access-removed.jpg)
+
+### Merge conflict: a person chooses and gives a reason
+
+![Merge conflict: a person chooses and gives a reason](docs/screenshots/merge-conflict.jpg)
+
+### Merged after partner approval, with the decision and approval history
+
+![Merged after partner approval, with the decision and approval history](docs/screenshots/merged.jpg)
+
+### A late AI reply for text that has since changed is not applied
+
+![A late AI reply for text that has since changed is not applied](docs/screenshots/ai-out-of-date.jpg)
+
+### AI rewrite with the optional Google Gemini choice: nothing changes until Accept
+
+![AI rewrite with the optional Google Gemini choice: nothing changes until Accept](docs/screenshots/ai-gemini.jpg)
+
 ## 1. Requirements
 
 | Needed | Version tested | Notes |
