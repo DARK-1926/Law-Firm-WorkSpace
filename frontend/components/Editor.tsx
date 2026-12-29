@@ -267,7 +267,7 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
       </div>
       {doc.message && <div className="banner warn" role="alert">{doc.message} <button className="ghost small" onClick={() => doc.setMessage("")}>dismiss</button></div>}
       {err && <div className="banner danger" role="alert">{err} <button className="ghost small" onClick={() => setErr("")}>dismiss</button></div>}
-      {info?.role === "invited_reviewer" && <div className="banner">You are an invited reviewer: you can read and comment, not edit.</div>}
+      {info?.role === "invited_reviewer" && <div className="banner" data-tour="readonly">You are an invited reviewer: you can read and comment, not edit.</div>}
       {canEdit && isOfficial && <div className="banner warn row between" data-tour="copy"><span>This is the <b>official copy</b>. What you type here is saved into it straight away, with no partner check.</span>
         <button onClick={myCopy}>Work on my own copy</button></div>}
       {canEdit && !isOfficial && official && <div className="banner row between">
@@ -361,7 +361,7 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
 
         <div className="side">
           <div className="tabs">
-            {(["source", "comments", "ai", "history"] as const).map((t) => <button key={t} className={tab === t ? "on" : ""} aria-pressed={tab === t} onClick={() => { setTab(t); if (t === "history") loadHistory(); }}>{t === "ai" ? "AI rewrite" : t[0].toUpperCase() + t.slice(1)}</button>)}
+            {(["source", "comments", "ai", "history"] as const).map((t) => <button key={t} data-side={t} className={tab === t ? "on" : ""} aria-pressed={tab === t} onClick={() => { setTab(t); if (t === "history") loadHistory(); }}>{t === "ai" ? "AI rewrite" : t[0].toUpperCase() + t.slice(1)}</button>)}
           </div>
           {tab === "source" && <SourcePanel info={info} caseInfo={caseInfo} focusSrc={focus?.src} />}
           <div hidden={tab !== "comments"}><Comments branchId={branchId} info={info} team={caseInfo?.team || []} me={me} composeFor={composeFor} setComposeFor={setComposeFor} reload={loadInfo} setErr={setErr} goToBlock={goTo} /></div>      {/* stays mounted so a half-typed comment is not lost */}

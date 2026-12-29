@@ -141,7 +141,7 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
       <div className="contentHead">
         {tab_ !== "home" && <h3>{TAB_LABEL[tab_]}</h3>}
         <span className="grow" />
-        <input placeholder="Search this case…" aria-label="Search this case" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && api(`/api/search?q=${encodeURIComponent(q)}&case_id=${caseId}`).then(setHits)} />
+        <input data-tour="search" placeholder="Search this case…" aria-label="Search this case" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && api(`/api/search?q=${encodeURIComponent(q)}&case_id=${caseId}`).then(setHits)} />
         <button className="ghost" onClick={() => api(`/api/search?q=${encodeURIComponent(q)}&case_id=${caseId}`).then(setHits)}><Icon name="search" />Search</button>
       </div>
       {(err || loadErr) && <div className="banner danger" role="alert">{err || loadErr}</div>}
@@ -157,7 +157,7 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
       {tab_ === "documents" && (
         <div>
           {canUpload && <div className="row ftBar"><button className="ghost" onClick={() => { const n = prompt("Folder name"); if (n) run(() => api(`/api/cases/${caseId}/folders`, { body: { name: n } })); }}>+ New folder</button>
-            <label className="btnlike" title=".docx or .pdf, up to 10 MB"><Icon name="up" />Upload file<input type="file" className="vh" accept=".docx,.pdf" onChange={(e) => e.target.files?.[0] && run(() => upload(null, e.target.files![0]))} /></label></div>}
+            <label data-tour="upload" className="btnlike" title=".docx or .pdf, up to 10 MB"><Icon name="up" />Upload file<input type="file" className="vh" accept=".docx,.pdf" onChange={(e) => e.target.files?.[0] && run(() => upload(null, e.target.files![0]))} /></label></div>}
           {tree.files.length === 0 && tree.folders.length === 0 && <p className="empty">No documents in this case yet.</p>}
           <div className="list">{renderFolder(null, [])}</div>
           <Preview pdf={pdf} setErr={setErr} onClose={closePreview} />
@@ -165,7 +165,7 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
 
       {tab_ === "team" && (
         <div>
-          <div className="tablewrap"><table><thead><tr><th>Person</th><th>Role</th><th></th></tr></thead><tbody>
+          <div className="tablewrap" data-tour="team"><table><thead><tr><th>Person</th><th>Role</th><th></th></tr></thead><tbody>
             {d.team.map((m: any) => <tr key={m.user_id} className={m.active ? "" : "revoked"}><td>{m.name} <span className="small">({m.username})</span></td>
               <td>{isPartner && m.active ? <select value={m.role} onChange={(e) => run(() => api(`/api/cases/${caseId}/members/${m.user_id}`, { method: "PATCH", body: { role: e.target.value } }))}><option value="partner">partner</option><option value="editor">editor</option><option value="invited_reviewer">invited reviewer</option></select> : m.active ? m.role.replace("_", " ") : "access removed"}</td>
               <td>{isPartner && m.active && m.user_id !== me.id && <button className="ghost small" onClick={() => confirm(`Remove ${m.name} from this case? Their open tabs are cut off immediately.`) && run(() => api(`/api/cases/${caseId}/members/${m.user_id}`, { method: "DELETE" }))}>Remove access</button>}</td></tr>)}
@@ -211,7 +211,7 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
         </div>)}
 
       {tab_ === "activity" && (<>
-        <ul className="feed">
+        <ul className="feed" data-tour="activity">
           {grouped<any>(d.activity).slice(0, shown).map((g, i) => <li key={i}>
             <span><b>{g.first.actor}</b> {g.text}{g.times > 1 ? `, ${g.times} times` : ""}</span>
             <time className="small">{fmtTime(g.first.ts)}</time>

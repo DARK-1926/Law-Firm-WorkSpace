@@ -18,12 +18,12 @@ const TEST_USERS = [
   ["priya", "Priya Nair", "Client - Sahyadri (sees only questions sent to them)", "Demo-Priya-2027!"],
 ];
 
-function Login({ onDone, onTour }: { onDone: () => void; onTour: () => Promise<void> }) {
+function Login({ onDone, onTour }: { onDone: () => void; onTour: (user: string) => Promise<void> }) {
   const [u, setU] = useState(""); const [p, setP] = useState(""); const [err, setErr] = useState("");
   const [offer, setOffer] = useState(false);                                   // someone who has not seen the tour is asked once
   useEffect(() => { if (!tourSeen() && !window.location.hash.includes("invite=")) setOffer(true); }, []);
   const noThanks = () => { markTourSeen(); setOffer(false); };
-  const startTour = async () => { noThanks(); try { await onTour(); } catch (e: any) { setErr(e.message); } };
+  const startTour = async (user: string) => { noThanks(); try { await onTour(user); } catch (e: any) { setErr(e.message); } };
   const submit = async (user: string, pass: string) => {
     try { const r = await api("/api/login", { body: { username: user, password: pass } }); setToken(r.token); onDone(); }
     catch (e: any) { setErr(e.message); }
@@ -34,7 +34,7 @@ function Login({ onDone, onTour }: { onDone: () => void; onTour: () => Promise<v
         <div className="logo" aria-hidden="true">W</div>
         <h1>Draft, review,<br />approve.</h1>
         <p>Legal document workspace. A demo prototype: pick a test account to sign in.</p>
-        <button className="tourStart" onClick={startTour}>Take the tour</button>
+        <button className="tourStart" onClick={() => setOffer(true)}>Take the tour</button>
       </header>
       <section className="signin">
       {err && <div className="banner danger" role="alert">{err}</div>}
@@ -43,7 +43,7 @@ function Login({ onDone, onTour }: { onDone: () => void; onTour: () => Promise<v
       <div className="box loginForm"><input placeholder="username" aria-label="Username" value={u} onChange={(e) => setU(e.target.value)} /><input placeholder="password" aria-label="Password" type="password" value={p} onChange={(e) => setP(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit(u, p)} />
         <button onClick={() => submit(u, p)}>Sign in</button></div>
       </section>
-      {offer && <Welcome onStart={startTour} onSkip={noThanks} />}
+      {offer && <Welcome onPick={startTour} onSkip={noThanks} />}
     </div>
   );
 }
@@ -100,16 +100,23 @@ export default function Home() {
   useEffect(() => { if (me) { const t = setInterval(loadMe, 6000); return () => clearInterval(t); } }, [!!me]);
 
   const go = (h: string) => { window.location.hash = h; };
-  // the tour walks through the first demo case as its partner
-  const startTour = async () => {
-    const [, , , pass] = TEST_USERS[0];
-    const r = await api("/api/login", { body: { username: TEST_USERS[0][0], password: pass } });
-    setToken(r.token);
-    const mine = await api("/api/me");
-    const caseId = (mine.cases.find((c: any) => c.id === "A-ACQ-001") || mine.cases[0]).id;
-    const c = await api(`/api/cases/${caseId}`);
-    const doc = c.documents.find((x: any) => /agreement/i.test(x.title)) || c.documents[0];
-    setTour(tourSteps(caseId, doc?.branches[0]?.id));
+  // Started from the sign-in page with a demo account to use, or from the header for whoever is signed in.
+  const startTour = async (user?: string) => {
+    if (user) {
+      const pass = TEST_USERS.find((u) => u[0] === user)![3];
+      setToken((await api("/api/login", { body: { username: user, password: pass } })).token);
+    }
+    const mine = await api("/api/me"), name = mine.user.name.split(" ")[0];
+    if (mine.is_client) setTour(tourSteps({ name, role: "client" }));
+    else {
+      const open = window.location.hash.match(/^#\/case\/([^/?]+)/)?.[1];
+      const k = mine.cases.find((c: any) => c.id === open) || mine.cases.find((c: any) => c.id === "A-ACQ-001") || mine.cases[0];
+      if (k) {
+        const c = await api(`/api/cases/${k.id}`);
+        const doc = c.documents.find((x: any) => /agreement/i.test(x.title)) || c.documents[0];
+        setTour(tourSteps({ name, role: k.role, caseId: k.id, branchId: doc?.branches[0]?.id }));
+      }
+    }
     setMe(mine);
   };
   if (!ready) return null;
@@ -139,7 +146,8 @@ export default function Home() {
         <a href="#/" className="brand"><span className="logo" aria-hidden="true">W</span>Workspace</a>
         <span className="small">{me.firm}</span>
         <span className="grow" />
-        <span className="person"><span className="avatar" aria-hidden="true" style={{ background: tint(me.user.name) }}>{initials(me.user.name)}</span>{me.user.name}</span>
+        <span className="person"><span className="avatar" aria-hidden="true" style={{ background: tint(me.user.name) }}>{initials(me.user.name)}</span><span className="pname">{me.user.name}</span></span>
+        {(me.is_client || me.cases.length > 0) && <button className="ghost" onClick={() => startTour().catch((e) => window.alert(e.message))}>Tour</button>}
         <button className="ghost" onClick={signOut}>Sign out</button>
       </header>
       <main className="screen" key={parts[0] + "/" + (parts[1] || "")}>{view}</main>
