@@ -7,6 +7,7 @@ import CaseView from "../components/CaseView";
 import Editor from "../components/Editor";
 import ReviewScreen from "../components/ReviewScreen";
 import ClientQuestions from "../components/ClientQuestions";
+import Tour, { Welcome, tourSteps, tourSeen, markTourSeen, type Step } from "../components/Tour";
 
 const TEST_USERS = [
   ["maya", "Maya Sen", "Partner - Mehta & Rao (Sahyadri + Aravali)", "Demo-Maya-2027!"],
@@ -17,8 +18,12 @@ const TEST_USERS = [
   ["priya", "Priya Nair", "Client - Sahyadri (sees only questions sent to them)", "Demo-Priya-2027!"],
 ];
 
-function Login({ onDone }: { onDone: () => void }) {
+function Login({ onDone, onTour }: { onDone: () => void; onTour: () => Promise<void> }) {
   const [u, setU] = useState(""); const [p, setP] = useState(""); const [err, setErr] = useState("");
+  const [offer, setOffer] = useState(false);                                   // someone who has not seen the tour is asked once
+  useEffect(() => { if (!tourSeen() && !window.location.hash.includes("invite=")) setOffer(true); }, []);
+  const noThanks = () => { markTourSeen(); setOffer(false); };
+  const startTour = async () => { noThanks(); try { await onTour(); } catch (e: any) { setErr(e.message); } };
   const submit = async (user: string, pass: string) => {
     try { const r = await api("/api/login", { body: { username: user, password: pass } }); setToken(r.token); onDone(); }
     catch (e: any) { setErr(e.message); }
@@ -29,6 +34,7 @@ function Login({ onDone }: { onDone: () => void }) {
         <div className="logo" aria-hidden="true">W</div>
         <h1>Draft, review,<br />approve.</h1>
         <p>Legal document workspace. A demo prototype: pick a test account to sign in.</p>
+        <button className="tourStart" onClick={startTour}>Take the tour</button>
       </header>
       <section className="signin">
       {err && <div className="banner danger" role="alert">{err}</div>}
@@ -37,6 +43,7 @@ function Login({ onDone }: { onDone: () => void }) {
       <div className="box loginForm"><input placeholder="username" aria-label="Username" value={u} onChange={(e) => setU(e.target.value)} /><input placeholder="password" aria-label="Password" type="password" value={p} onChange={(e) => setP(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit(u, p)} />
         <button onClick={() => submit(u, p)}>Sign in</button></div>
       </section>
+      {offer && <Welcome onStart={startTour} onSkip={noThanks} />}
     </div>
   );
 }
@@ -76,6 +83,7 @@ export default function Home() {
   const [hash, setHash] = useState("");
   const [me, setMe] = useState<any>(null);
   const [ready, setReady] = useState(false);
+  const [tour, setTour] = useState<Step[] | null>(null);
 
   const loadMe = async () => {
     if (!getToken()) { setMe(null); setReady(true); return; }
@@ -92,8 +100,20 @@ export default function Home() {
   useEffect(() => { if (me) { const t = setInterval(loadMe, 6000); return () => clearInterval(t); } }, [!!me]);
 
   const go = (h: string) => { window.location.hash = h; };
+  // the tour walks through the first demo case as its partner
+  const startTour = async () => {
+    const [, , , pass] = TEST_USERS[0];
+    const r = await api("/api/login", { body: { username: TEST_USERS[0][0], password: pass } });
+    setToken(r.token);
+    const mine = await api("/api/me");
+    const caseId = (mine.cases.find((c: any) => c.id === "A-ACQ-001") || mine.cases[0]).id;
+    const c = await api(`/api/cases/${caseId}`);
+    const doc = c.documents.find((x: any) => /agreement/i.test(x.title)) || c.documents[0];
+    setTour(tourSteps(caseId, doc?.branches[0]?.id));
+    setMe(mine);
+  };
   if (!ready) return null;
-  if (!me) return <Login onDone={() => { loadMe(); if (!window.location.hash.includes("invite=")) go("#/"); }} />;
+  if (!me) return <Login onDone={() => { setTour(null); loadMe(); if (!window.location.hash.includes("invite=")) go("#/"); }} onTour={startTour} />;
 
   // Unsent edits live only in this browser. Signing out removes them (shared computer), but never without asking.
   const signOut = async () => {
@@ -123,6 +143,7 @@ export default function Home() {
         <button className="ghost" onClick={signOut}>Sign out</button>
       </header>
       <main className="screen" key={parts[0] + "/" + (parts[1] || "")}>{view}</main>
+      {tour && <Tour steps={tour} onClose={(finished) => { setTour(null); if (finished) go(tour[0].at); }} />}
     </>
   );
 }

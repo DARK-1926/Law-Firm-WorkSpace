@@ -132,6 +132,15 @@ button.quiet { background:transparent; border-color:transparent; color:var(--mut
 .or { display:flex; align-items:center; gap:10px; color:var(--muted); font-size:13px; margin:20px 0 12px; }
 .or::before, .or::after { content:""; flex:1; border-top:1px solid var(--line); }
 .loginForm { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.login .band .tourStart { margin-top:14px; background:#fff; border-color:#fff; color:var(--blue); }
+.tour { position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none; margin:0; padding:0; border:0; background:transparent; overflow:hidden; }
+.tour::backdrop { background:transparent; }
+.tourDim { position:absolute; inset:0; background:rgba(15,18,30,.55); }
+.tourSpot { position:absolute; border:2px solid #fff; border-radius:8px; box-shadow:0 0 0 9999px rgba(15,18,30,.55); transition:left .2s, top .2s, width .2s, height .2s; }
+.tourCard { position:absolute; width:320px; max-width:calc(100vw - 24px); padding:16px; background:var(--surface); color:var(--ink); border:1.5px solid var(--ink); box-shadow:var(--shadow); }
+.tourCard.middle { left:50%; top:50%; transform:translate(-50%,-50%); }
+.tourCard h2 { margin:4px 0 6px; font-size:19px; }
+.tourCard p { margin:0 0 14px; }
 .loginForm input:not([type=radio], .vh) { width:100%; min-width:0; } .loginForm button { grid-column:1 / -1; padding:10px; }
 
 /* ---- one preview window ---- */

@@ -268,7 +268,7 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
       {doc.message && <div className="banner warn" role="alert">{doc.message} <button className="ghost small" onClick={() => doc.setMessage("")}>dismiss</button></div>}
       {err && <div className="banner danger" role="alert">{err} <button className="ghost small" onClick={() => setErr("")}>dismiss</button></div>}
       {info?.role === "invited_reviewer" && <div className="banner">You are an invited reviewer: you can read and comment, not edit.</div>}
-      {canEdit && isOfficial && <div className="banner warn row between"><span>This is the <b>official copy</b>. What you type here is saved into it straight away, with no partner check.</span>
+      {canEdit && isOfficial && <div className="banner warn row between" data-tour="copy"><span>This is the <b>official copy</b>. What you type here is saved into it straight away, with no partner check.</span>
         <button onClick={myCopy}>Work on my own copy</button></div>}
       {canEdit && !isOfficial && official && <div className="banner row between">
         <span>This is a <b>working copy</b>. The official copy stays as it is until a partner approves.{sent && <> Already sent: <a href={"#/review/" + sent.id}>{stateName(sent.state)}</a>.</>}</span>

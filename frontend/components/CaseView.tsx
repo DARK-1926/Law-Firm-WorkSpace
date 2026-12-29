@@ -49,7 +49,7 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
   const tabs = MAIN.filter(mayOpen), more = MORE.filter(mayOpen);
   const asked = tab === "branches" ? "documents" : tab;                                      // copies are listed under each document
   const tab_ = tabs.includes(asked) || more.includes(asked) ? asked : "home";
-  const tabButton = (t: string) => <button key={t} className={t === tab_ ? "on" : ""} aria-current={t === tab_ ? "page" : undefined} onClick={() => go(`#/case/${caseId}/${t}`)}>{TAB_LABEL[t]}</button>;
+  const tabButton = (t: string) => <button key={t} data-tab={t} className={t === tab_ ? "on" : ""} aria-current={t === tab_ ? "page" : undefined} onClick={() => go(`#/case/${caseId}/${t}`)}>{TAB_LABEL[t]}</button>;
   const tree = d.tree;
   const kids = (parent: string | null) => tree.folders.filter((f: any) => f.parent_id === parent);
   const filesIn = (folder: string | null) => tree.files.filter((f: any) => f.folder_id === folder);
