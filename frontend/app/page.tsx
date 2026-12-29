@@ -30,22 +30,38 @@ function Login({ onDone, onTour }: { onDone: () => void; onTour: (user: string) 
   };
   return (
     <div className="login">
+      <header className="top"><Brand tag="Draft, review, approve" /></header>
       <header className="band big">
-        <div className="logo" aria-hidden="true">W</div>
-        <h1>Draft, review,<br />approve.</h1>
-        <p>Legal document workspace. A demo prototype: pick a test account to sign in.</p>
-        <button className="tourStart" onClick={() => setOffer(true)}>Take the tour</button>
+        <div>
+          <span className="eyebrow">Demo · no signup</span>
+          <h1>Draft, review,<br /><em>approve.</em></h1>
+          <p>A workspace where a legal team drafts together and a partner approves the exact words.</p>
+          <button className="tourStart" onClick={() => setOffer(true)}>Take the tour</button>
+        </div>
       </header>
-      <section className="signin">
+      <section className="desk">
+      <div className="deskHead"><span className="dot" aria-hidden="true" /><b>Pick a test account</b><span className="small">Sample cases with made-up data</span></div>
+      <div className="deskMain">
       {err && <div className="banner danger" role="alert">{err}</div>}
+      <div className="accounts">
       {TEST_USERS.map(([un, name, role, pw]) => <button key={un} className="userbtn" onClick={() => submit(un, pw)}><span className="avatar" aria-hidden="true" style={{ background: tint(name) }}>{initials(name)}</span><b>{name}</b><span className="small">{role}</span></button>)}
-      <div className="or">or</div>
-      <div className="box loginForm"><input placeholder="username" aria-label="Username" value={u} onChange={(e) => setU(e.target.value)} /><input placeholder="password" aria-label="Password" type="password" value={p} onChange={(e) => setP(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit(u, p)} />
+      </div>
+      <div className="loginForm"><input placeholder="username" aria-label="Username" value={u} onChange={(e) => setU(e.target.value)} /><input placeholder="password" aria-label="Password" type="password" value={p} onChange={(e) => setP(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit(u, p)} />
         <button onClick={() => submit(u, p)}>Sign in</button></div>
+      </div>
       </section>
+      <Foot />
       {offer && <Welcome onPick={startTour} onSkip={noThanks} />}
     </div>
   );
+}
+
+function Brand({ tag }: { tag: string }) {
+  return <a href="#/" className="brand"><span className="logo" aria-hidden="true">W</span><span className="brandText">Workspace<small>{tag}</small></span></a>;
+}
+
+function Foot() {
+  return <footer className="foot"><b>Workspace</b><span>A demo prototype for legal drafting teams. It does not give legal advice.</span></footer>;
 }
 
 // here, not inside a case: someone who has no case yet must still be able to accept
@@ -67,13 +83,18 @@ function AcceptInvite({ onDone }: { onDone: () => void }) {
 function Cases({ me, go, onChanged }: { me: any; go: (h: string) => void; onChanged: () => void }) {
   return (
     <div className="shell">
-      <header className="band big"><h1>Your cases</h1><p>Only cases you currently have access to are listed. Anything else is simply not found.</p></header>
+      <header className="band big">
+        <div><span className="eyebrow">Your workspace</span><h1>Your <em>cases</em></h1><p>Only cases you currently have access to are listed. Anything else is simply not found.</p></div>
+      </header>
+      <div className="desk">
+      <div className="deskHead"><span className="dot" aria-hidden="true" /><b>Cases</b></div>
       <div className="content">
         {me.cases.length === 0 && <p className="empty">You have no case access.</p>}
         <div className="list">
           {me.cases.map((c: any, i: number) => <SpotlightLink key={c.id} className="item caseItem" href={`#/case/${c.id}/home`}><span className="num">{String(i + 1).padStart(2, "0")}</span><span className="itemName"><b>{c.name}</b><span className="small">{c.code}, {c.client}, {c.firm}</span></span><span className="chip">{c.role.replace("_", " ")}</span></SpotlightLink>)}
         </div>
         <AcceptInvite onDone={onChanged} />
+      </div>
       </div>
     </div>
   );
@@ -143,14 +164,14 @@ export default function Home() {
   return (
     <>
       <header className="top">
-        <a href="#/" className="brand"><span className="logo" aria-hidden="true">W</span>Workspace</a>
-        <span className="small">{me.firm}</span>
+        <Brand tag={me.firm} />
         <span className="grow" />
         <span className="person"><span className="avatar" aria-hidden="true" style={{ background: tint(me.user.name) }}>{initials(me.user.name)}</span><span className="pname">{me.user.name}</span></span>
-        {(me.is_client || me.cases.length > 0) && <button className="ghost" onClick={() => startTour().catch((e) => window.alert(e.message))}>Tour</button>}
+        {(me.is_client || me.cases.length > 0) && <button onClick={() => startTour().catch((e) => window.alert(e.message))}>Tour</button>}
         <button className="ghost" onClick={signOut}>Sign out</button>
       </header>
       <main className="screen" key={parts[0] + "/" + (parts[1] || "")}>{view}</main>
+      <Foot />
       {tour && <Tour steps={tour} onClose={(finished) => { setTour(null); if (finished) go(tour[0].at); }} />}
     </>
   );

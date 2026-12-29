@@ -125,9 +125,10 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
   return (
     <div className="shell">
       <header className={"band" + (tab_ === "home" ? " big" : "")}>
-        <a href="#/" className="back" onClick={(e) => { e.preventDefault(); go("#/"); }}><Icon name="back" />All cases</a>
-        <h1>{d.case.name}</h1>
-        <p>{d.case.client}. You are {d.role === "invited_reviewer" ? "an invited reviewer" : d.role === "editor" ? "an editor" : "a partner"}.</p>
+        <div>
+          <a href="#/" className="back" onClick={(e) => { e.preventDefault(); go("#/"); }}><Icon name="back" />All cases</a>
+          <h1>{d.case.name}</h1>
+          <p>{d.case.client}. You are {d.role === "invited_reviewer" ? "an invited reviewer" : d.role === "editor" ? "an editor" : "a partner"}.</p>
         {tab_ === "home" && <dl className="stats">
           <div><dt>documents</dt><dd>{tree.files.length}</dd></div>
           <div><dt>open tasks</dt><dd>{d.tasks.filter((t: any) => !t.done).length}</dd></div>
@@ -135,7 +136,9 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
           {toReview !== null && <div><dt>values to check</dt><dd>{toReview}</dd></div>}
           <div><dt>people</dt><dd>{d.team.filter((m: any) => m.active).length}</dd></div>
         </dl>}
+        </div>
       </header>
+      <div className="desk">
       <nav className="caseTabs">{tabs.map(tabButton)}<Menu label="More screens" text={more.includes(tab_) ? TAB_LABEL[tab_] : "More"} on={more.includes(tab_)}>{more.map(tabButton)}</Menu></nav>
       <div className="content">
       <div className="contentHead">
@@ -220,6 +223,7 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
         </ul>
         {grouped<any>(d.activity).length > shown && <button className="ghost" onClick={() => setShown(shown + 40)}>Show older activity</button>}
         </>)}
+      </div>
       </div>
     </div>
   );

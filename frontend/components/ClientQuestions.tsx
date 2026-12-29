@@ -14,7 +14,9 @@ export default function ClientQuestions() {
 
   return (
     <div className="shell">
-      <header className="band big"><h1>Questions for you</h1><p>Your legal team asks about exact wording. Your answer applies to the words shown with the question.</p></header>
+      <header className="band big"><div><span className="eyebrow">Client view</span><h1>Questions <em>for you</em></h1><p>Your legal team asks about exact wording. Your answer applies to the words shown with the question.</p></div></header>
+      <div className="desk">
+      <div className="deskHead"><span className="dot" aria-hidden="true" /><b>Your questions</b></div>
       <div className="content">
         {err && <div className="banner danger" role="alert">{err}</div>}
         {list && waiting.length === 0 && <p className="empty">Nothing is waiting for your answer.</p>}
@@ -29,6 +31,7 @@ export default function ClientQuestions() {
             {q.note && <div className="small">Your note: {q.note}</div>}
           </div>)}
         </>}
+      </div>
       </div>
     </div>
   );

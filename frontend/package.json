@@ -9,7 +9,6 @@
     "test": "node --test tests/markup.test.cjs tests/sync.test.cjs tests/history.test.cjs tests/hooks.test.cjs tests/tasks.test.cjs tests/approval.test.cjs tests/pulse.test.cjs"
   },
   "dependencies": {
-    "@fontsource-variable/schibsted-grotesk": "5.3.1",
     "next": "15.5.9",
     "react": "19.1.0",
     "react-dom": "19.1.0"

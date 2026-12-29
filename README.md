@@ -207,7 +207,7 @@ tied to the exact words. Nothing is stored as a status; it is worked out from th
 
 Backend: FastAPI 0.168.4 (MIT), uvicorn 0.58.0 (BSD), cryptography 51.0.1 (Apache-2/BSD), python-docx 1.2.0 (MIT),
 pypdf 7.4.2 (BSD-3), python-multipart 0.0.37 (Apache-2), websockets 17.4 (BSD-3); tests: pytest 9.2.0 (MIT), httpx 0.29.0 (BSD-3).
-Frontend: Next.js 15.5.9 (MIT), React 19.1.0 (MIT), TypeScript 5.7.2 (Apache-2). The interface font Schibsted Grotesk (SIL OFL 1.1) is bundled,
+Frontend: Next.js 15.5.9 (MIT), React 19.1.0 (MIT), TypeScript 5.7.2 (Apache-2). No font is bundled (the app uses fonts already on the computer),
 and one card effect is adapted from React Bits (MIT with Commons Clause); full notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 Rejected: PyMuPDF (AGPL), CRDT libraries (see SPEC.md section 2). Passwords use Python's built-in `hashlib.scrypt`.
 The word-level three-way text merge (diff3 idea) is my own code in `backend/app/merge3.py`, built on Python's `difflib`.

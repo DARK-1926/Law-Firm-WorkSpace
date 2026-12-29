@@ -1,4 +1,3 @@
-import "@fontsource-variable/schibsted-grotesk";
 import "./globals.css";
 
 export const metadata = { title: "Legal workspace prototype", description: "Local prototype for the Exploration Lab assignment" };
