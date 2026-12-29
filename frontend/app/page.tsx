@@ -28,7 +28,7 @@ function Login({ onDone }: { onDone: () => void }) {
       <header className="band big">
         <div className="logo" aria-hidden="true">W</div>
         <h1>Draft, review,<br />approve.</h1>
-        <p>Legal document workspace. A local prototype: pick a test account to sign in.</p>
+        <p>Legal document workspace. A demo prototype: pick a test account to sign in.</p>
       </header>
       <section className="signin">
       {err && <div className="banner danger" role="alert">{err}</div>}

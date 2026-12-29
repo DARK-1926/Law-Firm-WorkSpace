@@ -1,10 +1,15 @@
 # Legal Document Workspace - local prototype (Exploration Lab assignment)
 
+**Live demo:** https://law-firm-workspace.onrender.com
+(free hosting: the first visit can take about a minute to wake up, and changes are reset to the demo data after it sleeps).
+
 One application, one URL, all five tasks plus the "connected check":
 private firm/case workspace, source-linked review table, real-time editor, branches with review and merge, and AI suggestions
 (demo mode, prepared replies). Design reasons are in [SPEC.md](SPEC.md).
 
 ## Screenshots
+
+Taken before the interface was simplified: the live demo has fewer tabs and plainer names.
 
 Taken from the demo, with test users and sample documents only.
 
