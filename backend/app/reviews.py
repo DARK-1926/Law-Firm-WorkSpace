@@ -2,7 +2,7 @@
 import json
 import os
 
-from . import blocks as B, clock, crypto, db, merge3, revisions as R
+from . import blocks as B, clock, crypto, db, instructions, merge3, revisions as R, visibility as V
 from .authz import Forbidden, NotFound, authorize, authorize_resource, require_partner_now
 
 STATES = ("Draft", "In Review", "Changes Requested", "Approved", "Merged")
@@ -10,6 +10,13 @@ STATES = ("Draft", "In Review", "Changes Requested", "Approved", "Merged")
 
 class Conflict409(Exception):
     """Refused for a stated reason (stale approval, unresolved conflicts, ...). Maps to HTTP 409."""
+
+
+class StaleApproval(Conflict409):
+    """The approval no longer matches what would be merged, and must be cancelled as well as refused."""
+    def __init__(self, message, approval_id, reason):
+        super().__init__(message)
+        self.approval_id, self.reason = approval_id, reason
 
 
 def _review(conn, rid):
@@ -47,7 +54,7 @@ def submit_for_review(conn, user_id, review_id):
             raise Conflict409(f"Review is {r['state']}.")
 
 
-def review_comment(conn, user_id, review_id, body, kind="comment"):
+def review_comment(conn, user_id, review_id, body, kind="comment", internal=None):
     """kind='changes' = request changes (reviewers and partners)."""
     with db.tx(conn):
         g = authorize_resource(conn, user_id, "request_changes" if kind == "changes" else "comment", "review", review_id)
@@ -56,12 +63,13 @@ def review_comment(conn, user_id, review_id, body, kind="comment"):
             raise Conflict409("Review is already merged.")
         if not body.strip():
             raise ValueError("Write a comment first.")
-        conn.execute("INSERT INTO review_comments(review_id,author_id,kind,body,ts) VALUES(?,?,?,?,?)", (review_id, user_id, kind, body[:2000], clock.now()))
+        internal = V.internal_to_write(g.role, internal)
+        conn.execute("INSERT INTO review_comments(review_id,author_id,kind,body,ts,internal) VALUES(?,?,?,?,?,?)", (review_id, user_id, kind, body[:2000], clock.now(), internal))
         if kind == "changes":
             conn.execute("UPDATE review_requests SET state='Changes Requested', updated_at=? WHERE id=?", (clock.now(), review_id))
             conn.execute("UPDATE approvals SET status='superseded', reason='changes requested' WHERE review_id=? AND status='valid'", (review_id,))
             conn.execute("UPDATE merge_previews SET superseded_at=? WHERE review_id=? AND superseded_at IS NULL", (clock.now(), review_id))   # the author must prepare a fresh preview
-        db.audit(conn, user_id, g.case_id, "review." + kind, "review", review_id)
+        db.audit(conn, user_id, g.case_id, "review." + kind, "review", review_id, internal=internal)
 
 
 def _heads(conn, r):
@@ -109,7 +117,7 @@ def _open_comments(conn, document_id, block_ids):
     """Still-open comments on the paragraphs in conflict (any branch of this document), so nobody merges past them unseen."""
     out = {}
     for c in conn.execute("SELECT c.*, u.name AS author, b.name AS bname FROM comments c LEFT JOIN users u ON u.id=c.author_id "
-                          "LEFT JOIN branches b ON b.id=c.branch_id WHERE c.document_id=? AND c.state='open' ORDER BY c.created_at", (document_id,)):
+                          "LEFT JOIN branches b ON b.id=c.branch_id WHERE c.document_id=? AND c.state='open' AND c.parent_id IS NULL ORDER BY c.created_at", (document_id,)):
         if c["block_id"] in block_ids:
             out.setdefault(c["block_id"], []).append({"id": c["id"], "author": c["author"] or "?", "body": c["body"], "quote": c["quote"], "branch": c["bname"]})
     return out
@@ -218,7 +226,14 @@ def get_preview(conn, user_id, review_id):
     final = u(p["merged_enc"])
     _, unresolved = _apply_resolutions({"blocks": final, "conflicts": conflicts}, resolutions)
     changes, combined = _review_of_changes(conn, g.case_id, r, p, final, conflicts)
-    return {"base_label": _label(conn, p["base_rev"]), "changes": changes, "target_changes": R.compare_blocks(R.load_blocks(conn, p["base_rev"]), R.load_blocks(conn, p["ours_rev"]))["changes"], "combined": combined, "open_conflicts": _open_conflicts(conn, r), "id": p["id"], "base_rev": p["base_rev"], "ours_rev": p["ours_rev"], "theirs_rev": p["theirs_rev"],
+    flags = V.comment_flags(conn, g.case_id)
+    for c in changes + conflicts:
+        c["open_comments"] = V.shown(flags, g.role, c.get("open_comments", []))
+    for v in resolutions.values():
+        v["open_comments"] = V.shown_ids(flags, g.role, v.get("open_comments", []))
+    # the client's instructions against the combined text, which is what approving would save
+    asked = instructions.check(conn, g.case_id, final, unresolved, r["document_id"]) if V.sees_internal(g.role) else []
+    return {"instruction_check": asked, "base_label": _label(conn, p["base_rev"]), "changes": changes, "target_changes": R.compare_blocks(R.load_blocks(conn, p["base_rev"]), R.load_blocks(conn, p["ours_rev"]))["changes"], "combined": combined, "open_conflicts": _open_conflicts(conn, r), "id": p["id"], "base_rev": p["base_rev"], "ours_rev": p["ours_rev"], "theirs_rev": p["theirs_rev"],
             "stale": (p["ours_rev"], p["theirs_rev"]) != (t_rev, s_rev), "merged_hash": p["merged_hash"], "blocks": final,
             "conflicts": conflicts, "resolutions": resolutions, "unresolved": unresolved, "warnings": json.loads(p["warnings"])}
 
@@ -266,6 +281,10 @@ def merge(conn, user_id, review_id, idem_key=None):
     except Conflict409 as e:          # the attempt was rolled back, so write its refusal on its own
         with db.tx(conn):
             g = authorize_resource(conn, user_id, "read", "review", review_id)
+            if isinstance(e, StaleApproval):      # raising inside the merge undid everything there, so cancel it here
+                conn.execute("UPDATE approvals SET status='superseded', reason=? WHERE id=? AND status='valid'", (e.reason, e.approval_id))
+                conn.execute("UPDATE review_requests SET state='In Review', updated_at=? WHERE id=? AND state='Approved' "
+                             "AND NOT EXISTS (SELECT 1 FROM approvals WHERE review_id=? AND status='valid')", (clock.now(), review_id, review_id))
             db.audit(conn, user_id, g.case_id, "review.merge_refused", "review", review_id, None, why=str(e)[:200])
         raise
 
@@ -286,9 +305,7 @@ def _merge(conn, user_id, review_id, idem_key=None):
             raise Conflict409("There is no valid approval. Generate a fresh preview and get approval again.")
         t_rev, s_rev = _heads(conn, r)
         if (a["target_rev"], a["source_rev"]) != (t_rev, s_rev):
-            conn.execute("UPDATE approvals SET status='superseded', reason='a branch changed after approval' WHERE id=?", (a["id"],))
-            conn.execute("UPDATE review_requests SET state='In Review' WHERE id=?", (review_id,))
-            raise Conflict409("A branch changed after approval. The old approval cannot merge the new content.")
+            raise StaleApproval("A branch changed after approval. The old approval cannot merge the new content.", a["id"], "a branch changed after approval")
         _refuse_open_conflicts(conn, r)
         try:
             require_partner_now(conn, a["approver_id"], g.case_id)      # approver must STILL be a partner with access
@@ -299,8 +316,7 @@ def _merge(conn, user_id, review_id, idem_key=None):
         resolutions = u(p["resolutions_enc"])
         base, _, _, m, final, unresolved = _compute(conn, g.case_id, r, resolutions)   # re-derive from history
         if unresolved or B.doc_hash(final) != a["merged_hash"] or base != a["base_rev"]:
-            conn.execute("UPDATE approvals SET status='superseded', reason='merged text differs from approved text' WHERE id=?", (a["id"],))
-            raise Conflict409("The combined text differs from the text that was approved.")
+            raise StaleApproval("The combined text differs from the text that was approved.", a["id"], "merged text differs from approved text")
         rid = R.commit_revision(conn, r["document_id"], r["target_branch_id"], [t_rev, s_rev], user_id,
                                 f"Merged review: {r['title']}", "merge", final, skip_review=review_id)
         if os.environ.get("MERGE_FAILPOINT") == "after_revision":
@@ -326,7 +342,9 @@ def review_detail(conn, user_id, review_id):
     apps = [dict(id=a["id"], approver=name(a["approver_id"]), target_rev=a["target_rev"], source_rev=a["source_rev"], base_rev=a["base_rev"],
                  merged_hash=a["merged_hash"][:12], status=a["status"], reason=a["reason"], created_at=a["created_at"])
             for a in conn.execute("SELECT * FROM approvals WHERE review_id=? ORDER BY created_at", (review_id,))]
-    cm = [dict(author=name(c["author_id"]), kind=c["kind"], body=c["body"], ts=c["ts"]) for c in conn.execute("SELECT * FROM review_comments WHERE review_id=? ORDER BY id", (review_id,))]
+    cm = [dict(author=name(c["author_id"]), kind=c["kind"], body=c["body"], ts=c["ts"], internal=bool(c["internal"]))
+          for c in conn.execute("SELECT * FROM review_comments WHERE review_id=? ORDER BY id", (review_id,))
+          if V.sees_internal(g.role) or not c["internal"]]
     mg = conn.execute("SELECT * FROM merges WHERE review_id=?", (review_id,)).fetchone()
     decisions = []
     if mg:      # keep the conflicts, the chosen wording and the reasons readable after the merge
@@ -335,11 +353,12 @@ def review_detail(conn, user_id, review_id):
         for c in crypto.unseal_json(conn, g.case_id, p["conflicts_enc"]):
             x = chosen.get(c["block_id"], {})
             decisions.append({"block_id": c["block_id"], "ours": (c["ours"] or {}).get("markup"), "theirs": (c["theirs"] or {}).get("markup"),
-                              "choice": x.get("choice"), "reason": x.get("reason", ""), "open_comments": c.get("open_comments", [])})
+                              "choice": x.get("choice"), "reason": x.get("reason", ""), "open_comments": V.shown(V.comment_flags(conn, g.case_id), g.role, c.get("open_comments", []))})
     withdrawn = (r["state"] != "Merged"
                  and conn.execute("SELECT 1 FROM merge_previews WHERE review_id=?", (review_id,)).fetchone() is not None
                  and conn.execute("SELECT 1 FROM merge_previews WHERE review_id=? AND superseded_at IS NULL", (review_id,)).fetchone() is None)
     return {"id": r["id"], "case_id": r["case_id"], "document_id": r["document_id"], "title": r["title"], "state": r["state"],
+            "document_title": conn.execute("SELECT title FROM documents WHERE id=?", (r["document_id"],)).fetchone()["title"],
             "source_branch": {"id": r["source_branch_id"], "name": bn(r["source_branch_id"]), "head": s_rev},
             "target_branch": {"id": r["target_branch_id"], "name": bn(r["target_branch_id"]), "head": t_rev},
             "created_by": name(r["created_by"]), "approvals": apps, "comments": cm,

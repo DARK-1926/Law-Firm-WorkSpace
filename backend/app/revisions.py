@@ -93,7 +93,7 @@ def history(conn, branch_id) -> list[dict]:
         parents = json.loads(r["parent_ids"])
         u = conn.execute("SELECT name FROM users WHERE id=?", (r["author_id"],)).fetchone()
         br = conn.execute("SELECT name FROM branches WHERE id=?", (r["branch_id"],)).fetchone()
-        out.append({"id": r["id"], "branch_id": r["branch_id"], "branch": br["name"] if br else None, "seq": r["seq"], "author": u["name"] if u else r["author_id"],
+        out.append({"id": r["id"], "branch_id": r["branch_id"], "branch": br["name"] if br else None, "seq": r["seq"], "author": u["name"] if u else r["author_id"], "author_id": r["author_id"],
                     "note": r["note"], "kind": r["kind"], "parents": parents, "created_at": r["created_at"], "hash": r["content_hash"][:12]})
         cur = parents[0] if parents else None
     return out
@@ -114,9 +114,20 @@ def restore(conn, user_id, branch_id, from_rev, note=None):
     return rid
 
 
-def _words(t: str):
-    import re
-    return re.findall(r"\S+|\s+", t)
+def word_diff(before: str, after: str) -> list[dict]:
+    """[{"op": "equal" | "delete" | "insert", "text"}], word by word."""
+    import difflib, re
+    wa, wb = (re.findall(r"\S+|\s+", t) for t in (before, after))
+    out = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, wa, wb, autojunk=False).get_opcodes():
+        if tag == "equal":
+            out.append({"op": "equal", "text": "".join(wa[i1:i2])})
+        else:
+            if i2 > i1:
+                out.append({"op": "delete", "text": "".join(wa[i1:i2])})
+            if j2 > j1:
+                out.append({"op": "insert", "text": "".join(wb[j1:j2])})
+    return out
 
 
 def compare(conn, a_rev: str, b_rev: str) -> dict:
@@ -146,16 +157,7 @@ def compare_blocks(A: list, Bk: list) -> dict:
         if ta == tb and not fmt_changed and not type_changed:
             same += 1
             continue
-        wa, wb = _words(ta), _words(tb)
-        diff = []
-        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, wa, wb, autojunk=False).get_opcodes():
-            if tag == "equal":
-                diff.append({"op": "equal", "text": "".join(wa[i1:i2])})
-            else:
-                if i2 > i1:
-                    diff.append({"op": "delete", "text": "".join(wa[i1:i2])})
-                if j2 > j1:
-                    diff.append({"op": "insert", "text": "".join(wb[j1:j2])})
+        diff = word_diff(ta, tb)
         note = []
         if type_changed:
             note.append(f"paragraph type {old['type']} -> {blk['type']}")

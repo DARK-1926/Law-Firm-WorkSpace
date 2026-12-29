@@ -4,7 +4,7 @@ import json
 
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, authz, collab, db, revisions as R
+from . import auth, authz, collab, db, revisions as R, visibility
 from .authz import AccessRevoked, Forbidden, NotFound
 
 
@@ -66,6 +66,23 @@ class Hub:
         except Exception:
             pass
 
+    def working_in(self, conn, case_id):
+        """Who has which draft of this case open right now (memory only). Called from a request thread."""
+        names = {r["id"]: (r["title"], r["name"]) for r in conn.execute(
+            "SELECT b.id, b.name, d.title FROM branches b JOIN documents d ON d.id=b.document_id WHERE d.case_id=?", (case_id,))}
+        out = {}
+        for c in list(self.conns):
+            for b in list(c.branch_ids):
+                if b not in names or (c.user_id, b) in out:
+                    continue
+                try:
+                    authz.authorize(conn, c.user_id, "read", case_id)
+                except (NotFound, Forbidden, AccessRevoked):
+                    continue
+                out[(c.user_id, b)] = {"user_id": c.user_id, "name": c.user_name, "branch_id": b,
+                                       "document": names[b][0], "branch": names[b][1]}
+        return sorted(out.values(), key=lambda w: (w["name"], w["document"], w["branch"]))
+
     async def presence(self, branch_id):
         here = [c for c in self.conns if branch_id in c.branch_ids]
         users = sorted({c.user_name for c in here})
@@ -76,7 +93,7 @@ class Hub:
             if branch_id in c.branch_ids:
                 await self.send(c, msg)
 
-    async def push_branch(self, branch_id, origin=None):
+    async def push_branch(self, branch_id, origin=None, firm_only=False):
         """Send the current head to every subscriber that STILL has read access (re-authorized per receiver)."""
         async with self.lock(branch_id):
             for c in list(self.conns):
@@ -93,14 +110,16 @@ class Hub:
                     await self.send(c, {"type": "access_revoked", "branch_id": branch_id})
                     await self.presence(branch_id)
                     continue
+                if firm_only and not visibility.sees_internal((await run_in_threadpool(self.role_in_case_of, c.user_id, branch_id))[0]):
+                    continue          # something only the firm may know about happened: an outsider hears nothing
                 snap["type"] = "update"
                 snap["origin"] = origin
                 await self.send(c, snap)
 
-    def notify_threadsafe(self, branch_id):
+    def notify_threadsafe(self, branch_id, firm_only=False):
         """For REST routes (merge, restore, AI accept...) that change a branch head."""
         if self.loop and not self.loop.is_closed():
-            asyncio.run_coroutine_threadsafe(self.push_branch(branch_id), self.loop)
+            asyncio.run_coroutine_threadsafe(self.push_branch(branch_id, firm_only=firm_only), self.loop)
 
     def kick_threadsafe(self, user_id, case_id=None):
         if self.loop and not self.loop.is_closed():
@@ -224,7 +243,9 @@ class Hub:
                         res = await run_in_threadpool(self.apply, c.user_id, bid, op)
                     except AccessRevoked:
                         c.branch_ids.discard(bid)
+                        c.places.pop(bid, None)
                         await self.send(c, {"type": "access_revoked", "branch_id": bid, "op_id": op.get("op_id"), "saved": False})
+                        await self.presence(bid)
                         continue
                     except (NotFound, Forbidden):
                         await self.send(c, {"type": "op_rejected", "branch_id": bid, "op_id": op.get("op_id"), "code": "forbidden", "saved": False})

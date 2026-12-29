@@ -4,7 +4,7 @@ import hashlib
 import re
 import secrets
 
-from . import auth, clock, config, db
+from . import auth, authz, clock, config, db
 from .authz import Forbidden, NotFound, authorize, authorize_resource
 
 
@@ -40,7 +40,7 @@ def accept_invitation(conn, user_id, token):
     with db.tx(conn):
         u = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
         inv = conn.execute("SELECT * FROM invitations WHERE token_hash=?", (th,)).fetchone()
-        if not inv or inv["email"] != u["email"].lower():
+        if not inv or inv["email"] != u["email"].lower() or authz.is_client(conn, user_id):     # a client never joins the team
             raise InviteInvalid("This invitation is not valid.")
         ex = conn.execute("SELECT * FROM memberships WHERE user_id=? AND case_id=?", (user_id, inv["case_id"])).fetchone()
         if ex and ex["revoked_at"] is None:                       # checked before the token is used up

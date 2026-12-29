@@ -65,7 +65,7 @@ Other commands:
 
 ```powershell
 python run.py seed      # RESET to the starting users, permissions, documents (run before each demo/test scenario)
-python run.py test      # all automated tests (about 3 minutes)
+python run.py test      # all automated tests (about 10 minutes)
 python run.py zip       # build the clean submission ZIP into dist/
 ```
 
@@ -104,6 +104,9 @@ agreement and the client note, and two AI case-context items.
 | nisha | `Demo-Nisha-2027!` | Editor, Mehta & Rao (Sahyadri only) |
 | kabir | `Demo-Kabir-2027!` | Invited reviewer (Sahyadri only; comments, may request changes; cannot edit or merge) |
 | leena | `Demo-Leena-2027!` | Partner, Iyer & Menon (Malabar only; must not see Sahyadri) |
+| priya | `Demo-Priya-2027!` | The **client** on Sahyadri. Sees only the questions sent to them and the words each one is about |
+
+If your database is older than the client screens and you want to keep your work, add only the client: `python -m app.seed --add-client` (run from `backend/` with the venv's Python).
 
 The login page also has one-click "Quick sign-in (test users)" buttons. The login token is kept in `sessionStorage`,
 so **two browser tabs can be two different users** (handy for the live demo).
@@ -123,14 +126,14 @@ When a reply is held, the AI tab shows a "Deliver it now" button (`POST /api/ai/
 A case-level allow-list (`case_ai_services`) means only the `demo` service is allowed by default.
 
 **Optional real model (Google Gemini).** Put `GEMINI_API_KEY=...` in `.env` (your own key; `GEMINI_MODEL` defaults to
-`gemini-3.6-flash`, falling back to `gemini-3.5-flash` when busy), restart, then as a partner open the case, *AI context* tab, and allow Google Gemini. The AI tab then
+`gemini-3.6-flash`, falling back to `gemini-3.5-flash` when busy), restart, then as a partner open the case, *Client instructions* tab, and allow Google Gemini. The AI tab then
 offers it. What is sent to Google: the selected text, your instruction and that case's instructions, nothing else.
 Permission and the case's setting are checked before sending and again when the reply arrives; a cancelled, retried or
 edited-over request is not applied, as in demo mode. The key is read from the environment and never stored or logged.
 
 ## 7. Tests and checks
 
-`python run.py test` = `pytest` in `backend/` (154 tests, all passing, about 3 minutes; `npm test` in `frontend/` runs 26 more). Each test starts from a copy of a
+`python run.py test` = `pytest` in `backend/` (528 tests, about 9 minutes; `npm test` in `frontend/` runs 55 more). Each test starts from a copy of a
 freshly seeded database, so tests do not depend on each other.
 
 | File | Covers |
@@ -140,6 +143,13 @@ freshly seeded database, so tests do not depend on each other.
 | `test_task3_realtime.py` | sync, presence, offline merge/conflict, retry de-duplication, access removal, socket cut-off |
 | `test_task4_merge.py` | immutable revisions, 3-way merge, conflicts, open comments on conflicts, revision comparison, review states, approval binding, second merge, crash/rollback |
 | `test_places_and_moves.py` | who is working in which paragraph (and that it goes when access is removed); a new paragraph follows a moved neighbour |
+| `test_tasks.py` | tasks and the case home page: who sees and changes them, encrypted titles, an older database gains the table, who is working now |
+| `test_tasks_blind.py`, `test_firm_only_comments.py`, `test_replies_for_you.py`, `test_audit_bugs.py` | tasks; firm-only comments; replies, mentions and "For you"; four bugs found by review. These were written from a plain description by a separate agent, not by the code's author; the last three before the code existed |
+| `test_antigravity_findings.py` | three bugs a second AI review found in the new features (live firm-only comments, upgrade after a role change, resolved threads in "For you") |
+| `test_clause_story.py`, `test_instruction_check.py` | the story of a paragraph; client instructions against a draft. Written from a description by a separate agent before the code existed |
+| `test_matter_pulse.py` | the client account is locked out of everything else; asking and answering; confirmed, reopened and approved states; a client's yes updating an instruction; Matter Pulse and "For you". Written from a specification by a separate agent before the code existed |
+| `test_antigravity_pulse.py` | problems a second AI review found in the client screens and Matter Pulse (written after the code; seven failed without the fixes, one guards behaviour that already worked) |
+| `test_antigravity_story_check.py` | wrong or misleading answers a second AI review found in those two features |
 | `test_task5_ai.py` | request states, late/duplicate/stale replies, cancel+retry, permission and context checks, no text in logs |
 | `test_review_safety.py` | what a merge changes (deleted and combined clauses), open conflicts block approval, cancelled invitations, selections that move, change notes, uploads in the review table, Word lists and links |
 | `test_regressions.py`, `test_activity_names.py` | earlier fixed bugs; activity-log names |
@@ -153,16 +163,40 @@ Frontend checks: `cd frontend && npm test && npx tsc --noEmit && npm run build` 
 
 ## 8. The connected check by hand (UI)
 
+A case opens on **Home**: **For you** (someone mentioned you, replied to you, or, for a partner, a review waiting for approval), tasks (yours first, with due dates and a link to the draft), reviews that are still open, who has a draft open right now, and recent changes.
+Partners and editors add, finish and remove tasks. An invited reviewer sees only the tasks given to them. The sample tasks are made up and dated around the day you seed.
+
 1. `python run.py seed`, `python run.py start`. Tab A: sign in as **arjun**; tab B: **nisha**. Both open *Sahyadri acquisition > Documents >
-   01_acquisition_agreement_v1.docx > Open editor*. Type in one tab; the other updates; the pill shows "Saving..." then "Saved" only after the server confirms; presence chips show who is online, and the paragraph each other person is working in is outlined with their name (click their name at the top to go there). Drag the handle left of a paragraph to move it. In *History*, one person's typing is one entry until they pause (10 s to 10 min, your choice); every save is still kept inside it.
+   01_acquisition_agreement_v1.docx > Open*. Type in one tab; the other updates; the pill shows "Saving..." then "Saved" only after the server confirms; presence chips show who is online, and the paragraph each other person is working in is outlined with their name (click their name at the top to go there). Drag the handle left of a paragraph to move it. In *History*, one person's typing is one entry until they pause (10 s to 10 min, your choice); every save is still kept inside it.
    Sign in as **leena**: Sahyadri is not listed, and its ids return "not found".
-2. Editor > "History" tab > "Branch from here" (make two branches), then change the same clause differently on each (switch branches with the chips at the top). Sign in as **kabir** and comment on a sentence (the comment keeps its block and source position).
-3. *Reviews* tab: create a review (source branch into target branch), "Submit for review", "Prepare merge preview". The preview lists what merging would change in the target (deleted, changed and added clauses, with open comments) and any sentence combined from both drafts. Resolve each conflict (a reason is required), sign in as **maya**, approve. Then edit one branch: the preview and the approval are withdrawn (a yellow note says why, "Merge now" disappears and the old approval shows as superseded). Prepare a fresh preview, choose again if the clashing wording changed, approve again, merge. An unresolved editing conflict on either branch also blocks approval. (Editor > History: "Save version" stores a change note; "Compare with latest" shows a word-level comparison.)
-4. Editor > select a phrase > "Rewrite" > "AI rewrite" tab: choose **Delayed reply**, "Ask AI to rewrite", edit that sentence meanwhile, "Deliver it now": the proposal is shown with "out of date, NOT applied", and Accept is refused so your edit stays.
-   Nisha: press "Go offline (demo)", type, then as maya remove nisha from *Team*; Nisha goes online and sees "Your unsent text was NOT saved", with her text shown for copying.
+2. On the official copy (the branch called `main`) the editor warns that typing there saves with no partner check. As **arjun**, press **Work on my own copy** (this makes a branch), change the liability cap, then press **Comment**, pick **Maya Sen** under "Tell someone", leave **Firm only** ticked and add the comment. Press **Send for partner approval**: the review is created, submitted and previewed in one press. (Copies are listed under each file in *Documents*; the *Approvals* tab can still make a review by hand.)
+3. As **maya**, Home shows both items under **For you**. **Open** goes to the comment, where you can reply; **Review** goes to the change, with deleted words struck out and new words underlined. **Approve and apply** puts it into the official copy (**Approve only** keeps the two steps apart). As **kabir**, comments marked firm-only, their replies, and the firm's tasks and administration are not shown.
+   To see the safety rules: make two copies, change the same clause differently in each, send one and resolve the conflict (a reason is required). Edit a copy after it was approved: the approval is withdrawn and shows as superseded. An unresolved editing conflict on either side also blocks approval. (Editor > History: "Save version" stores a change note; "Compare with latest" shows a word-level comparison.)
+4. Editor > select a phrase > **AI rewrite**: choose **Delayed reply**, "Ask AI to rewrite", edit that sentence meanwhile, "Deliver it now": the proposal is shown with "out of date, NOT applied", and Accept is refused so your edit stays.
+   Nisha: open the **⋯** menu at the top right of the draft, press "Go offline (demo)", type, then as maya remove nisha from *More > Team*; Nisha goes online and sees "Your unsent text was NOT saved", with her text shown for copying.
 5. Stop the server (Ctrl+C) and start it again: history, comments and approvals are all there.
 
 The same sequence runs automatically in `backend/tests/test_connected_check.py`.
+
+**Two extras to try afterwards.**
+
+* **History of a paragraph:** in the editor click a paragraph, then **History** in the toolbar. It lists who changed it, on which copy, why (only if somebody recorded a reason: a saved version note, a conflict reason, a review title), who asked, approved and applied, and the comments about it. Changes made straight on the official copy are marked "without partner approval".
+* **Client instructions:** as **maya**, *Client instructions* tab, add `The liability cap must be INR 20 lakh.` (the sample agreement says 30 lakh). The editor and the review screen now show that the draft **differs**, with the draft's figure. It warns only; it never blocks approval. An invited reviewer is not shown the instructions.
+
+## 8a. Client questions and Matter Pulse
+
+What changed, which decisions it affects, and who must act. A walk-through on a fresh seed:
+
+1. As **maya**, *Client instructions* tab, add `The liability cap must be INR 30 lakh.`
+2. As **arjun**, open the agreement, make a copy of your own, change the liability figure to `4,000,000`.
+3. Click the liability paragraph, press **Ask client** in the toolbar, type a question, send.
+4. Sign out, sign in as **priya**. They see the question and that one paragraph. Press **Yes, I confirm this wording**.
+5. As **maya**, *Matter Pulse* tab: the client has confirmed wording that is **not in the official copy yet**; Arjun must send it for approval.
+6. As arjun **Send for partner approval**; as maya approve; apply it. The paragraph is now **Confirmed** (client) and **Approved** (partner), and the instruction check expects 40 lakh.
+7. Change the figure in the official copy. Both become **Reopened**, with the old and new words side by side, and the people who must act are named. **Make a task** gives one of them a task.
+
+The two sides are never merged into one "agreed" label: the client's answer and the partner's approval are shown separately, each
+tied to the exact words. Nothing is stored as a status; it is worked out from those words each time.
 
 ## 9. Libraries reused (all vetted for licence and upkeep before use)
 
@@ -176,7 +210,7 @@ The word-level three-way text merge (diff3 idea) is my own code in `backend/app/
 ## 10. AI help used
 
 I used Claude (Anthropic) via Claude Code to plan, write and test most of this code, and to research the design options
-listed in SPEC.md section 10. Claude also ran the tests and the browser checks (the author should re-run them). Server behaviour described here is covered by the backend tests; screen behaviour was checked by hand in a browser.
+listed in SPEC.md section 10. Google Antigravity was used as a second reviewer of the code. Claude also ran the tests and the browser checks (the author should re-run them). Server behaviour described here is covered by the backend tests; screen behaviour was checked by hand in a browser.
 At run time the app uses the demo provider by default; Google Gemini is optional (section 6).
 
 ## 11. Unfinished work and honest limits
@@ -190,8 +224,22 @@ At run time the app uses the demo provider by default; Google Gemini is optional
 * **Rich text is limited** to headings, bullets, numbering, bold, italic (and Hindi text). Tables, images, fonts and tracked changes are not imported; a warning says so.
   The editor is a plain text box per paragraph, so bold/italic show as `<b>`/`<i>` tags while editing.
 * **Lists:** indented (nested) levels from Word are shown as one level (a warning says so). In the editor and in exports, numbering restarts after a heading, not at every new list.
+* **Tasks have no reminders or notifications**; a person sees them on the case Home page.
+* **"For you" is on the page only.** Nothing is e-mailed or pushed. Replies cannot be edited or deleted, and the screen names one person per comment.
+* **The client instruction check reads three things only:** liability cap, notice period and effective date, by pattern. Anything else, and wording it cannot read safely (negations, ranges, other currencies), is listed as "not checked" or "unclear". It compares values, not their direction: "not less than 20 lakh" against a draft of 30 lakh shows as "differs". Unusual wording can still be misread, so it does not replace reading the draft.
+* **A paragraph's story is only as complete as what was recorded.** A deleted paragraph has no screen button to open its story (the data is kept). A "Save version" note is attached to your own latest change of each paragraph, so it may also appear on a paragraph it was not about. The story reads every saved version of the document, so it will get slower for very long histories. Choosing "keep current" in a live editing conflict changes no text, so it leaves no entry in the story.
+* **"Firm only" covers comments, review comments and the case's client instructions, nothing else.** An invited reviewer still reads every document and every copy in the case, and can see that AI was used on a paragraph (not the instruction). A firm-only "Request changes" hides the words, but the reviewer still sees that the review's state changed. Comments written by the firm before this option existed become firm-only.
+* **Conflict choices can be lost.** Choices typed but not saved disappear if someone else changes the copy or the preview, and after the text changes the next preview starts with none.
+* **Two people sending the same copy at the same moment can create two reviews.** The check for an open review is made by the screen, not the server.
+* **The official copy can still be edited directly** by partners and editors. The screen warns and offers a copy of one's own, but does not forbid it.
 * **Kabir's access is case-level**, not limited to one document.
-* **SQLite itself is not encrypted.** File blobs, revision text, source extracts and AI proposal text are encrypted with per-case keys; comments, review comments, findings, AI instructions, AI case instructions, feedback and names are not.
+* **Client access is a demo of the idea, not a client portal.** The client account is created by the seed; there is no invitation, e-mail, link or password change. One paragraph per question, plain text only (no document, no history), and no notification: the client sees it when they sign in.
+* **Matter Pulse follows paragraphs, not meaning.** It knows that a paragraph's words changed, not whether the change matters, and it does not know that another paragraph depends on it (for example through a defined term). It covers only the official copy, and only paragraphs with a question, a partner approval or a figure against an instruction. Deleting a paragraph and typing it again gives it a new identity, so an old confirmation then shows as reopened.
+* **A client's "yes" updates only the three figures the instruction check reads**, only for the document asked about, and only when the paragraph and the instruction each hold one clear value of that kind. A sentence with words such as "not", "without" or "less than" (other than "not exceed") leaves the instruction alone. A yes about a personal copy applies to that document's check at once, before a partner approves.
+* **The *Client instructions* tab does not say which document** a client-confirmed figure came from. The check on a draft applies only what was confirmed about that document.
+* **One client per case.** With two, Matter Pulse would show only the latest question on a paragraph.
+* **A removed paragraph that had a decision stays listed** until it is restored; there is no dismiss button. Who must act is a list on screen; a task is made only when somebody presses the button.
+* **SQLite itself is not encrypted.** File blobs, revision text, source extracts and AI proposal text are encrypted with per-case keys; comments, review comments, findings, AI instructions, AI case instructions, feedback and names are not. Client questions, the wording asked about, answer notes and approved wording are encrypted.
   The master key defaults to a dev key file for the demo. A real deployment would put it in a key manager.
 * A downloaded copy of a file cannot be recalled after access is removed.
 * Frontend testing was manual (browser) plus type check, build and a small `npm test` for the markup and sync rules; there are no automated UI tests.
@@ -200,3 +248,9 @@ At run time the app uses the demo provider by default; Google Gemini is optional
 * The merge-failure test uses a failpoint environment variable (`MERGE_FAILPOINT`); real disk-full or power-loss was not simulated.
 * `main.py` uses FastAPI `on_event` start-up hooks, which print a deprecation warning only.
 * Only tested on Windows 11 and Python 3.11. Not hosted; not load-tested.
+
+## Hosted demo
+
+`Dockerfile` builds the pages and runs the server on `$PORT`, for hosts such as Render (choose *Docker*, run one instance).
+It is a demo only: every start loads fresh demo data, so changes are lost on restart, anyone can use the demo sign-ins,
+and no AI key is set (AI uses the prepared replies).

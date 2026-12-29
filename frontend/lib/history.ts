@@ -1,7 +1,7 @@
 // Timed history: a person's typing counts as ONE entry until they stop for `pause` seconds.
 // Only the list is grouped. Every saved version is still on the server and can be opened from the entry.
 export type Version = {
-  id: string; seq: number; branch_id: string; branch?: string; author: string; note: string; kind: string; parents: string[]; created_at: number;
+  id: string; seq: number; branch_id: string; branch?: string; author: string; author_id?: string; note: string; kind: string; parents: string[]; created_at: number;
 };
 export type Entry = {
   key: string;          // id of the OLDEST save, so an opened entry stays open while the person keeps typing
@@ -20,7 +20,7 @@ export function groupHistory(newestFirst: Version[], pause: number): Entry[] {
   let open: Record<string, Entry> = {};
   for (let i = newestFirst.length - 1; i >= 0; i--) {
     const v = newestFirst[i];
-    const who = `${v.branch_id}|${v.author}`;
+    const who = `${v.branch_id}|${v.author_id || v.author}`;   // two people may share a name
     const entry = isTyping(v) ? open[who] : undefined;
     if (entry && v.created_at - entry.to <= pause) {
       if (v.parents[0] !== entry.items[0].id) entry.mixed = true;

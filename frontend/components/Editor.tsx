@@ -5,9 +5,16 @@ import { useSharedDoc, Block } from "../lib/useSharedDoc";
 import { useBlockDrag } from "../lib/useBlockDrag";
 import { initials, tint } from "../lib/people";
 import { groupHistory, Entry } from "../lib/history";
+import ClauseStory from "./ClauseStory";
+import AskClient from "./AskClient";
+import Menu from "./Menu";
+import InstructionCheck from "./InstructionCheck";
 import AIPanel from "./AIPanel";
 import SourcePanel from "./SourcePanel";
 import Icon from "../lib/icons";
+import Comments, { type Compose } from "./Comments";
+import { sendForApproval } from "../lib/approval";
+import { draftName, snippet, stateName } from "../lib/names";
 
 const TYPES = [["paragraph", "Paragraph"], ["title", "Title"], ["heading|1", "Heading 1"], ["heading|2", "Heading 2"], ["heading|3", "Heading 3"], ["bullet", "Bullet"], ["number", "Numbered"]];
 // history counts typing as one entry until the person stops for this long
@@ -63,12 +70,21 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
   const doc = useSharedDoc(branchId, me.id);
   const [info, setInfo] = useState<any>(null);
   const [caseInfo, setCaseInfo] = useState<any>(null);
-  const [tab, setTab] = useState<"source" | "comments" | "ai" | "history">("source");
+  const [wanted] = useState(() => new URLSearchParams(window.location.hash.split("?")[1] || "").get("block") || "");     // opened from "For you"
+  const [wantStory] = useState(() => new URLSearchParams(window.location.hash.split("?")[1] || "").has("story"));     // opened from Matter Pulse
+  const [tab, setTab] = useState<"source" | "comments" | "ai" | "history" | "ask">(wantStory ? "history" : wanted ? "comments" : "source");
   const [focus, setFocus] = useState<Block | null>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [pause, setPause] = useState(30);
-  const [composeFor, setComposeFor] = useState<{ blockId: string; start?: number; end?: number; quote: string } | null>(null);
-  const [commentText, setCommentText] = useState("");
+  const [storyFor, setStoryFor] = useState(wantStory ? wanted : "");          // paragraph whose story the History tab shows
+  const [askFor, setAskFor] = useState("");            // paragraph the client is being asked about
+  const askBox = useRef<HTMLDivElement>(null);         // on a narrow screen the side panel is below the text
+  useEffect(() => { if (tab === "ask") askBox.current?.scrollIntoView({ block: "nearest" }); }, [tab, askFor]);
+  const [check, setCheck] = useState<any[]>([]);       // client instructions against this draft
+  const [composeFor, setComposeFor] = useState<Compose | null>(null);
+  const [sending, setSending] = useState(false);
+  const [fromRev, setFromRev] = useState("");
+  const arrived = useRef(false);
   useEffect(() => {
     if (!composeFor) return;
     setTimeout(() => { const box = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your comment"]'); box?.scrollIntoView({ block: "center" }); box?.focus({ preventScroll: true }); }, 30);
@@ -87,12 +103,48 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
       const b = await api(`/api/branches/${branchId}`);
       setInfo(b);
       setCaseInfo(await api(`/api/cases/${b.document.case_id}`));
+      setCheck((await api(`/api/branches/${branchId}/instruction-check`)).items);
     } catch (e: any) { setErr(e.message); }
   };
   const loadHistory = async () => { try { setHistory(await api(`/api/branches/${branchId}/history`)); } catch { /* */ } };
   useEffect(() => { loadInfo(); loadHistory(); /* eslint-disable-next-line */ }, [branchId, doc.revision, doc.tick, doc.roleStamp, doc.conflicts.map((c: any) => c.id).join()]);
 
   const canEdit = info && info.role !== "invited_reviewer" && !doc.revoked;
+  useEffect(() => {
+    if (!wanted || arrived.current || !doc.blocks.some((b) => b.id === wanted)) return;
+    arrived.current = true;
+    setTimeout(() => goTo(wanted), 100);
+  }, [doc.blocks.length]);
+  const official = info?.branches?.find((b: any) => b.name === "main");
+  const isOfficial = info?.name === "main";
+  const sent = caseInfo?.reviews?.find((r: any) => r.state !== "Merged" && r.source_branch_id === branchId && r.target_branch_id === official?.id);
+
+  const notSaved = () => { if (!doc.hasUnsent()) return false; setErr("Some changes are not saved yet. Go online and wait for “Saved” first."); return true; };
+  const makeCopy = async (name: string, from: { from_branch_id?: string; from_revision_id?: string }) => {
+    try { const r = await api(`/api/documents/${info.document.id}/branches`, { body: { name, ...from } }); setNewBranch(""); setFromRev(""); go("#/branch/" + r.id); }
+    catch (e: any) { setErr(e.message); }
+  };
+  const myCopy = () => {
+    if (notSaved()) return;
+    const first = me.name.split(" ")[0], taken = new Set(info.branches.map((b: any) => b.name));
+    let name = `${first}'s copy`;
+    for (let n = 2; taken.has(name); n++) name = `${first}'s copy ${n}`;
+    makeCopy(name, { from_branch_id: branchId });
+  };
+  const send = async () => {
+    if (notSaved() || !official) return;
+    setSending(true);
+    try {
+      const fresh = await api(`/api/cases/${info.document.case_id}`);          // the list on screen may be a few seconds old
+      const open = fresh.reviews.find((r: any) => r.state === "In Review" && r.source_branch_id === branchId && r.target_branch_id === official.id);
+      if (open) {                                 // a preview that still holds keeps the choices saved in it
+        const d = await api(`/api/reviews/${open.id}`);
+        if (d.preview && !d.preview.stale) { go("#/review/" + open.id); return; }
+      }
+      const id = await sendForApproval(api, { sourceBranchId: branchId, targetBranchId: official.id, title: `${info.document.title}: ${info.name}`, reviews: fresh.reviews });
+      go("#/review/" + id);
+    } catch (e: any) { setErr(e.message); setSending(false); }
+  };
   const { drag, start: startDrag } = useBlockDrag(doc.blocks.map((b) => b.id), doc.moveTo);
   const onGripKey = (e: React.KeyboardEvent<HTMLButtonElement>, id: string) => {
     const dir = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
@@ -116,7 +168,7 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
   // add a paragraph under this one and put the cursor in it (lists carry on as lists)
   const addAfter = (b: Block) => {
     const id = doc.insertAfter(b.id, b.type === "bullet" || b.type === "number" ? b.type : "paragraph");
-    setFocus({ ...b, id });
+    setFocus({ ...b, id, src: undefined });
     setTimeout(() => document.getElementById("ta-" + id)?.focus(), 30);
   };
   const onEnter = (e: React.KeyboardEvent<HTMLTextAreaElement>, b: Block) => {
@@ -129,13 +181,6 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
   };
   const cur = doc.blocks.find((b) => b.id === focus?.id);   // the paragraph the toolbar acts on
 
-  const addComment = async () => {
-    if (!composeFor || !commentText.trim()) return;
-    try {
-      await api(`/api/branches/${branchId}/comments`, { body: { block_id: composeFor.blockId, body: commentText, start: composeFor.start, end: composeFor.end, quote: composeFor.start === undefined ? undefined : composeFor.quote } });
-      setComposeFor(null); setCommentText(""); setTab("comments"); loadInfo();
-    } catch (e: any) { setErr(e.message); }
-  };
   const resolveConflict = async (id: string, choice: string, text?: string, seen?: string | null) => {
     try { await api(`/api/conflicts/${id}/resolve`, { body: { choice, text, seen } }); doc.resubscribe(); loadInfo(); } catch (e: any) { setErr(e.message); }
   };
@@ -152,12 +197,12 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
     <>
       <div className="row">
         {canEdit && <><button className="ghost small" onClick={async () => { try { await api(`/api/branches/${branchId}/restore`, { body: { revision_id: h.id } }); doc.resubscribe(); loadHistory(); } catch (e: any) { setErr(e.message); } }}>Restore as new version</button>
-          <button className="ghost small" onClick={() => setNewBranch(h.id)}>Branch from here</button></>}
+          <button className="ghost small" onClick={() => setFromRev(h.id)}>Copy from here</button></>}
         {h.id !== history[0]?.id && <button className="ghost small" onClick={() => compare(h.id, history[0].id, `#${h.seq} -> latest`)}>Compare with latest</button>}
       </div>
-      {newBranch === h.id && info && (
-        <div className="row"><input placeholder="new branch name" aria-label="Name for the branch from this version" id="nbname" autoFocus />
-          <button onClick={async () => { const n = (document.getElementById("nbname") as HTMLInputElement).value; try { const r = await api(`/api/documents/${info.document.id}/branches`, { body: { name: n, from_revision_id: newBranch } }); go("#/branch/" + r.id); } catch (e: any) { setErr(e.message); } }}>Create branch</button></div>
+      {fromRev === h.id && info && (
+        <div className="row"><input placeholder="Name for the new copy" aria-label="Name for the copy from this version" id="nbname" autoFocus />
+          <button onClick={() => makeCopy((document.getElementById("nbname") as HTMLInputElement).value, { from_revision_id: fromRev })}>Create copy</button></div>
       )}
     </>
   );
@@ -199,10 +244,10 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
 
   return (
     <div className="page wide">
-      <a href="#/" onClick={(e) => { e.preventDefault(); go(info ? `#/case/${info.document.case_id}/branches` : "#/"); }}><Icon name="back" />Case</a>
-      <h2 className="pageTitle">{info?.document.title} <span className="chip">branch: {info?.name}</span></h2>
+      <a href="#/" onClick={(e) => { e.preventDefault(); go(info ? `#/case/${info.document.case_id}/home` : "#/"); }}><Icon name="back" />Case home</a>
+      <h2 className="pageTitle">{info?.document.title} {info && <span className={"chip" + (isOfficial ? " official" : "")}>{isOfficial ? "Official copy" : "Working copy: " + info.name}</span>}</h2>
       {(info?.branches?.length || 0) > 1 && (
-        <div className="row small">Branches of this document: {info.branches.map((b: any) => <a key={b.id} className={"chip big" + (b.id === branchId ? " on" : "")} aria-current={b.id === branchId ? "page" : undefined} href={`#/branch/${b.id}`}>{b.name}</a>)}</div>
+        <div className="row small">Copies of this document: {info.branches.map((b: any) => <a key={b.id} className={"chip big" + (b.id === branchId ? " on" : "")} aria-current={b.id === branchId ? "page" : undefined} href={`#/branch/${b.id}`}>{draftName(b.name)}</a>)}</div>
       )}
 
       <div className="statusbar">
@@ -214,12 +259,20 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
             : <span className="person" key={p}>{face}</span>;
         })}</span>
         <span className="grow" />
-        <button className={doc.forcedOffline ? "" : "ghost"} onClick={() => doc.setOffline(!doc.forcedOffline)}>{doc.forcedOffline ? "Go online" : "Go offline (demo)"}</button>
-        <button className="ghost" onClick={() => download(`/api/branches/${branchId}/export`, "export.docx")}>Export DOCX</button>
+        {doc.forcedOffline && <button onClick={() => doc.setOffline(false)}>Go online</button>}
+        <Menu label="More for this document">
+          <button onClick={() => download(`/api/branches/${branchId}/export`, "export.docx")}>Download as Word</button>
+          {!doc.forcedOffline && <button onClick={() => doc.setOffline(true)}>Go offline (demo)</button>}
+        </Menu>
       </div>
       {doc.message && <div className="banner warn" role="alert">{doc.message} <button className="ghost small" onClick={() => doc.setMessage("")}>dismiss</button></div>}
       {err && <div className="banner danger" role="alert">{err} <button className="ghost small" onClick={() => setErr("")}>dismiss</button></div>}
       {info?.role === "invited_reviewer" && <div className="banner">You are an invited reviewer: you can read and comment, not edit.</div>}
+      {canEdit && isOfficial && <div className="banner warn row between"><span>This is the <b>official copy</b>. What you type here is saved into it straight away, with no partner check.</span>
+        <button onClick={myCopy}>Work on my own copy</button></div>}
+      {canEdit && !isOfficial && official && <div className="banner row between">
+        <span>This is a <b>working copy</b>. The official copy stays as it is until a partner approves.{sent && <> Already sent: <a href={"#/review/" + sent.id}>{stateName(sent.state)}</a>.</>}</span>
+        <button disabled={sending} onClick={send}>{sending ? "Sending…" : sent?.state === "Approved" ? "Open the approval" : sent?.state === "In Review" ? "Show the partner the latest text" : "Send for partner approval"}</button></div>}
 
       {(info?.conflicts || []).map((c: any) => {
         const blk = doc.blocks.find((b) => b.id === c.block_id);
@@ -228,7 +281,7 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
             <b>Two edits to the same words ({c.kind.replace(/_/g, " ")}). Neither was discarded - choose what to keep.</b>
             {blk && <div className="small">In: “{plain(blk.markup).slice(0, 70)}…”</div>}
             <div className="cols">
-              <div><div className="label">Current text on the branch</div><div className="box" dangerouslySetInnerHTML={{ __html: c.current ?? "<i>(paragraph deleted)</i>" }} /></div>
+              <div><div className="label">What the document says now</div><div className="box" dangerouslySetInnerHTML={{ __html: c.current ?? "<i>(paragraph deleted)</i>" }} /></div>
               <div><div className="label">Edit by {c.by}</div><div className="box" dangerouslySetInnerHTML={{ __html: c.incoming ?? "<i>(delete this paragraph)</i>" }} /></div>
             </div>
             {canEdit && <div className="row">
@@ -246,7 +299,7 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
       <div className="split">
         <div>
           <div className="toolbar" role="toolbar" aria-label="Paragraph tools"
-            onMouseDown={(e) => { if ((e.target as HTMLElement).closest("button")) e.preventDefault(); /* keep the text selection */ }}>
+            onMouseDown={(e) => { if ((e.target as HTMLElement).closest("button, summary")) e.preventDefault(); /* keep the text selection */ }}>
             <select aria-label="Paragraph style" disabled={!canEdit || !cur} value={cur ? (cur.type === "heading" ? `heading|${cur.level || 2}` : cur.type) : "paragraph"}
               onChange={(e) => { const [t, l] = e.target.value.split("|"); if (cur) doc.retype(cur.id, t, Number(l || 0)); }}>
               {TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -254,18 +307,22 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
             {canEdit && <>
               <span className="sep" />
               <button className="tool" title="Bold" aria-label="Bold" disabled={!cur} onClick={() => cur && wrap(cur, "b")}><b>B</b></button>
-              <button className="tool" title="Italic" aria-label="Italic" disabled={!cur} onClick={() => cur && wrap(cur, "i")}><i>I</i></button>
-              <span className="sep" />
-              <button className="tool" title="Move up" aria-label="Move up" disabled={!cur} onClick={() => cur && doc.move(cur.id, -1)}><Icon name="up" /></button>
-              <button className="tool" title="Move down" aria-label="Move down" disabled={!cur} onClick={() => cur && doc.move(cur.id, 1)}><Icon name="down" /></button>
-              <button className="tool" title="Add paragraph below" aria-label="Add paragraph below" disabled={!cur} onClick={() => cur && addAfter(cur)}><Icon name="plus" /></button>
-              <button className="tool" title="Delete paragraph" aria-label="Delete paragraph" disabled={!cur} onClick={() => { if (cur && confirm("Delete this paragraph?")) doc.remove(cur.id); }}><Icon name="close" /></button></>}
+              <button className="tool" title="Italic" aria-label="Italic" disabled={!cur} onClick={() => cur && wrap(cur, "i")}><i>I</i></button></>}
             <span className="sep" />
-            {canComment && <button className="tool" disabled={!cur} onClick={() => { if (!cur) return; const sel = selectionOf(cur.id, cur.markup); setComposeFor({ blockId: cur.id, start: sel?.start, end: sel?.end, quote: sel?.text || plain(cur.markup).slice(0, 80) }); setTab("comments"); }}><Icon name="comment" />Comment</button>}
-            {canEdit && <button className="tool" disabled={!cur} onClick={() => { if (!cur) return; const sel = selectionOf(cur.id, cur.markup); if (!sel) { setErr("Select a sentence in the box first, then press Rewrite."); return; } setAiSel({ blockId: cur.id, ...sel }); setTab("ai"); }}><Icon name="pen" />Rewrite</button>}
+            {canComment && <button className="tool" disabled={!cur} onClick={() => { if (!cur) return; const sel = selectionOf(cur.id, cur.markup); setComposeFor({ blockId: cur.id, start: sel?.start, end: sel?.end, quote: sel?.text || snippet(plain(cur.markup)) }); setTab("comments"); }}><Icon name="comment" />Comment</button>}
+            {canEdit && <button className="tool" disabled={!cur} onClick={() => { if (!cur) return; const sel = selectionOf(cur.id, cur.markup); if (!sel) { setErr("Select a sentence in the box first, then press Rewrite."); return; } setAiSel({ blockId: cur.id, ...sel }); setTab("ai"); }}><Icon name="pen" />AI rewrite</button>}
+            <button className="tool" title="Who changed this paragraph, why, and who approved it" disabled={!cur} onClick={() => { if (cur) { setStoryFor(cur.id); setTab("history"); } }}>History</button>
+            {canEdit && caseInfo?.case?.id && <button className="tool ask" title="Send this paragraph to the client with a question" disabled={!cur} onClick={() => { if (cur) { setAskFor(cur.id); setTab("ask"); } }}>Ask client</button>}
+            {canEdit && <Menu label="Move, add or delete this paragraph">
+              <button disabled={!cur} onClick={() => cur && doc.move(cur.id, -1)}><Icon name="up" />Move up</button>
+              <button disabled={!cur} onClick={() => cur && doc.move(cur.id, 1)}><Icon name="down" />Move down</button>
+              <button disabled={!cur} onClick={() => cur && addAfter(cur)}><Icon name="plus" />Add paragraph below</button>
+              <button disabled={!cur} onClick={() => { if (cur && confirm("Delete this paragraph?")) doc.remove(cur.id); }}><Icon name="close" />Delete paragraph</button>
+            </Menu>}
             <span className="grow" />
-            <span className="small">{!cur ? (canEdit ? "Click a paragraph to edit" : "Click a paragraph to comment on it") : cur.src ? <span title="Position in the imported source">src {cur.src}</span> : null}</span>
+            <span className="small">{!cur ? "Click a paragraph first" : null}</span>
           </div>
+          <InstructionCheck items={check} goToBlock={goTo} onAsk={canEdit ? (id) => { setAskFor(id); setTab("ask"); goTo(id); } : undefined} />
           <div className={"paper" + (canEdit ? " editable" : "") + (drag ? " dragging" : "")}>
             {doc.blocks.map((b) => {
               const formatted = /<[bi]>/.test(b.markup);
@@ -296,8 +353,8 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
           </div>
           {canEdit && info && (
             <div className="row newBranch">
-              <input aria-label="New branch name" placeholder="New branch from the current draft…" value={newBranch.startsWith("rev_") ? "" : newBranch} onChange={(e) => setNewBranch(e.target.value)} />
-              <button className="ghost" onClick={async () => { if (doc.hasUnsent()) { setErr("Some changes are not saved yet. Go online and wait for “Saved” before you create a branch."); return; } try { const r = await api(`/api/documents/${info.document.id}/branches`, { body: { name: newBranch, from_branch_id: branchId } }); setNewBranch(""); go("#/branch/" + r.id); } catch (e: any) { setErr(e.message); } }}>Create branch</button>
+              <input aria-label="Name for a new copy" placeholder="Name a new copy of this draft…" value={newBranch} onChange={(e) => setNewBranch(e.target.value)} />
+              <button className="ghost" onClick={() => { if (!notSaved()) makeCopy(newBranch, { from_branch_id: branchId }); }}>Create copy</button>
             </div>
           )}
         </div>
@@ -307,31 +364,22 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
             {(["source", "comments", "ai", "history"] as const).map((t) => <button key={t} className={tab === t ? "on" : ""} aria-pressed={tab === t} onClick={() => { setTab(t); if (t === "history") loadHistory(); }}>{t === "ai" ? "AI rewrite" : t[0].toUpperCase() + t.slice(1)}</button>)}
           </div>
           {tab === "source" && <SourcePanel info={info} caseInfo={caseInfo} focusSrc={focus?.src} />}
-          {tab === "comments" && (
-            <div>
-              {composeFor && (
-                <div className="box compose"><div className="small">Comment on:</div><div className="quote">“{composeFor.quote}”</div>
-                  <textarea rows={3} aria-label="Your comment" value={commentText} onChange={(e) => setCommentText(e.target.value)} placeholder="Write your comment…" />
-                  <div className="row"><button onClick={addComment}>Add comment</button><button className="ghost" onClick={() => setComposeFor(null)}>Cancel</button></div></div>)}
-              {(info?.comments || []).length === 0 && <p className="empty">No comments yet. Press Comment on a paragraph (select words first to anchor to a passage).</p>}
-              {(info?.comments || []).map((c: any) => (
-                <div key={c.id} className={"comment " + c.state}>
-                  <div><b>{c.author}</b> <span className="small meta"><span>from <i>{c.origin_branch}</i> v{c.origin_revision_seq}</span><span>{fmtTime(c.created_at)}</span></span></div>
-                  <div className="quote">“{c.quote}”</div>
-                  <div>{c.body}</div>
-                  <div className="row small">
-                    <span className={"chip loc-" + c.location}>{c.location === "attached" ? "attached to its paragraph" : c.location === "unresolved" ? "location unresolved" : "text changed - re-check"}</span>
-                    <span className="chip">{c.state}</span>
-                    {c.location === "attached" && <a href={"#/branch/" + branchId} onClick={(e) => { e.preventDefault(); document.getElementById("blk-" + c.block_id)?.scrollIntoView({ behavior: "smooth", block: "center" }); }}>show</a>}
-                    <button className="ghost small" onClick={async () => { await api(`/api/comments/${c.id}/${c.state === "open" ? "resolved" : "open"}`, { method: "POST" }); loadInfo(); }}>{c.state === "open" ? "Resolve" : "Reopen"}</button>
-                  </div>
-                  {c.location_note && <div className="small warnText">{c.location_note}</div>}
-                </div>
-              ))}
-            </div>
-          )}
+          <div hidden={tab !== "comments"}><Comments branchId={branchId} info={info} team={caseInfo?.team || []} me={me} composeFor={composeFor} setComposeFor={setComposeFor} reload={loadInfo} setErr={setErr} goToBlock={goTo} /></div>      {/* stays mounted so a half-typed comment is not lost */}
           {tab === "ai" && <AIPanel branchId={branchId} selection={aiSel} caseInfo={caseInfo} canEdit={!!canEdit} onChanged={() => { doc.resubscribe(); loadInfo(); }} />}
-          {tab === "history" && (
+          {tab === "ask" && (() => {
+            const b = doc.blocks.find((x) => x.id === askFor);
+            return (
+              <div ref={askBox}>
+                <div className="row between"><b>Ask the client</b><button className="ghost small" onClick={() => setTab("source")}>Close</button></div>
+                {b && caseInfo?.case?.id
+                  ? <><blockquote className="wording">{plain(b.markup)}</blockquote>
+                    <AskClient key={b.id} caseId={caseInfo.case.id} branchId={branchId} blockId={b.id} wording={plain(b.markup)} saving={doc.status !== "saved"} onSent={loadHistory} /></>
+                  : <p className="small">This paragraph is no longer in this copy.</p>}
+              </div>
+            );
+          })()}
+          {tab === "history" && storyFor && <ClauseStory key={storyFor} branchId={branchId} blockId={storyFor} tick={`${doc.revision}:${doc.tick}`} onClose={() => setStoryFor("")} />}
+          {tab === "history" && !storyFor && (
             <div>
               <p className="small">Every saved version is permanent. Restoring creates a NEW version after the latest one.</p>
               {cmp && (

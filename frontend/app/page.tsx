@@ -6,6 +6,7 @@ import { api, getToken, setToken } from "../lib/api";
 import CaseView from "../components/CaseView";
 import Editor from "../components/Editor";
 import ReviewScreen from "../components/ReviewScreen";
+import ClientQuestions from "../components/ClientQuestions";
 
 const TEST_USERS = [
   ["maya", "Maya Sen", "Partner - Mehta & Rao (Sahyadri + Aravali)", "Demo-Maya-2027!"],
@@ -13,6 +14,7 @@ const TEST_USERS = [
   ["nisha", "Nisha Verma", "Editor - Mehta & Rao (Sahyadri only)", "Demo-Nisha-2027!"],
   ["kabir", "Kabir Das", "Invited reviewer (Sahyadri only)", "Demo-Kabir-2027!"],
   ["leena", "Leena Shah", "Partner - Iyer & Menon (Malabar only)", "Demo-Leena-2027!"],
+  ["priya", "Priya Nair", "Client - Sahyadri (sees only questions sent to them)", "Demo-Priya-2027!"],
 ];
 
 function Login({ onDone }: { onDone: () => void }) {
@@ -62,7 +64,7 @@ function Cases({ me, go, onChanged }: { me: any; go: (h: string) => void; onChan
       <div className="content">
         {me.cases.length === 0 && <p className="empty">You have no case access.</p>}
         <div className="list">
-          {me.cases.map((c: any, i: number) => <SpotlightLink key={c.id} className="item caseItem" href={`#/case/${c.id}/documents`}><span className="num">{String(i + 1).padStart(2, "0")}</span><span className="itemName"><b>{c.name}</b><span className="small">{c.code}, {c.client}, {c.firm}</span></span><span className="chip">{c.role.replace("_", " ")}</span></SpotlightLink>)}
+          {me.cases.map((c: any, i: number) => <SpotlightLink key={c.id} className="item caseItem" href={`#/case/${c.id}/home`}><span className="num">{String(i + 1).padStart(2, "0")}</span><span className="itemName"><b>{c.name}</b><span className="small">{c.code}, {c.client}, {c.firm}</span></span><span className="chip">{c.role.replace("_", " ")}</span></SpotlightLink>)}
         </div>
         <AcceptInvite onDone={onChanged} />
       </div>
@@ -105,7 +107,8 @@ export default function Home() {
   const path = hash.replace(/^#/, "").split("?")[0];
   const parts = path.split("/").filter(Boolean);
   let view: any;
-  if (parts[0] === "case") view = <CaseView key={parts[1]} caseId={parts[1]} tab={parts[2] || "documents"} me={me.user} go={go} />;
+  if (me.is_client) view = <ClientQuestions />;                    // a client has no cases, drafts or reviews to open
+  else if (parts[0] === "case") view = <CaseView key={parts[1]} caseId={parts[1]} tab={parts[2] || "home"} me={me.user} go={go} />;
   else if (parts[0] === "branch") view = <Editor key={parts[1]} branchId={parts[1]} me={me.user} go={go} />;
   else if (parts[0] === "review") view = <ReviewScreen key={parts[1]} reviewId={parts[1]} me={me.user} go={go} />;
   else view = <Cases me={me} go={go} onChanged={loadMe} />;

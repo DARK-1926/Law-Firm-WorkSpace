@@ -9,7 +9,7 @@ import secrets
 import threading
 from pathlib import Path
 
-from . import blocks as B, clock, collab, crypto, db, gemini, revisions as R
+from . import blocks as B, clock, collab, crypto, db, gemini, instructions as IC, revisions as R, visibility as V
 from .authz import AccessRevoked, Forbidden, NotFound, authorize, authorize_resource
 
 DEMO_MODES = ("NORMAL", "DELAYED_RESULT", "DUPLICATE_RESULT", "CANCELLED", "RETRY_OLD_REPLY", "ACCESS_REMOVED", "CONTEXT_REMOVED", "FAILED")
@@ -41,8 +41,11 @@ def _context_rows(conn, case_id):
     return conn.execute("SELECT * FROM case_context WHERE case_id=? AND deleted_at IS NULL ORDER BY id", (case_id,)).fetchall()
 
 
-def _ctx_snapshot(conn, case_id):
-    return [{"id": r["id"], "version": r["version"], "source": r["source"]}
+def _ctx_snapshot(conn, case_id, document_id):
+    told = {}                                  # instructions whose figure the client has changed since they were written
+    for (i, _), u in IC.client_updates(conn, case_id, document_id).items():
+        told[i] = max(told.get(i, 0), u["at"])
+    return [{"id": r["id"], "version": r["version"], "source": r["source"], **({"client": told[r["id"]]} if r["id"] in told else {})}
             for r in conn.execute("SELECT id,version,source FROM case_context WHERE case_id=? AND deleted_at IS NULL ORDER BY id", (case_id,))]
 
 
@@ -97,7 +100,7 @@ def create_request(conn, user_id, branch_id, block_id, sel_start, sel_end, instr
                         instruction,context_json,provider,demo_mode,state,attempt,generation_token,progress,parent_request_id,created_at,updated_at)
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                      (rid, g.case_id, br["document_id"], branch_id, user_id, br["head_revision_id"], block_id, sel_start, sel_end, B.text_hash(sel),
-                      crypto.seal(conn, g.case_id, sel.encode("utf8")), instruction[:1000], json.dumps(_ctx_snapshot(conn, g.case_id)), provider,
+                      crypto.seal(conn, g.case_id, sel.encode("utf8")), instruction[:1000], json.dumps(_ctx_snapshot(conn, g.case_id, br["document_id"])), provider,
                       demo_mode, "queued", 1, secrets.token_hex(8), 5, parent, now, now))
         _event(conn, rid, "queued (attempt 1)")
         db.audit(conn, user_id, g.case_id, "ai.request", "ai_request", rid, br["head_revision_id"], provider=provider, mode=demo_mode, sel_len=len(sel))
@@ -149,7 +152,7 @@ def run_gemini(rid):
             if allowed:
                 sel = crypto.unseal(conn, r["case_id"], r["sel_text_enc"]).decode("utf8")
                 ids = {c["id"] for c in json.loads(r["context_json"])}
-                context = [c["text"] for c in _context_rows(conn, r["case_id"]) if c["id"] in ids]
+                context = IC.for_ai(conn, r["case_id"], [c for c in _context_rows(conn, r["case_id"]) if c["id"] in ids], r["document_id"])
         kind, text = "error", None
         if allowed:
             try:
@@ -241,8 +244,8 @@ def handle_provider_reply(conn, request_id, attempt, token, reply_id, kind, text
 def _apply_check(conn, r, proposal_text):
     """-> (ok, code, message, new_markup, old_markup). Re-reads CURRENT state."""
     ctx_then = json.loads(r["context_json"])
-    ctx_now = _ctx_snapshot(conn, r["case_id"])
-    if [(c["id"], c["version"]) for c in ctx_then] != [(c["id"], c["version"]) for c in ctx_now]:
+    ctx_now = _ctx_snapshot(conn, r["case_id"], r["document_id"])
+    if [(c["id"], c["version"], c.get("client")) for c in ctx_then] != [(c["id"], c["version"], c.get("client")) for c in ctx_now]:
         gone = {c["id"] for c in ctx_then} - {c["id"] for c in ctx_now}
         return False, "context_changed", ("Case instructions used for this request were " + ("deleted" if gone else "corrected") +
                                            " after it started. Request a fresh proposal; the old one is not applied."), None, None
@@ -380,7 +383,7 @@ def retry(conn, user_id, request_id):
         if blk is None or _find_selection(blk["markup"], sel) < 0:
             raise AIError("The selected text changed. Start a new request on the current text.", "stale")
         conn.execute("UPDATE ai_requests SET attempt=attempt+1, generation_token=?, state='queued', outcome=NULL, message=NULL, progress=5, input_revision_id=?, context_json=?, updated_at=? WHERE id=?",
-                     (secrets.token_hex(8), br["head_revision_id"], json.dumps(_ctx_snapshot(conn, g.case_id)), clock.now(), request_id))
+                     (secrets.token_hex(8), br["head_revision_id"], json.dumps(_ctx_snapshot(conn, g.case_id, r["document_id"])), clock.now(), request_id))
         _event(conn, request_id, "retry requested")
         _start_provider(conn, request_id)
         db.audit(conn, user_id, g.case_id, "ai.retry", "ai_request", request_id)
@@ -434,8 +437,11 @@ def delete_context(conn, user_id, context_id):
 
 
 def list_context(conn, user_id, case_id):
-    authorize(conn, user_id, "read", case_id)
-    return [dict(id=r["id"], text=r["text"], source=r["source"], version=r["version"])
+    if not V.sees_internal(authorize(conn, user_id, "read", case_id).role):    # the client's instructions are the firm's business
+        return []
+    updated = IC.all_updates(conn, case_id)
+    return [dict(id=r["id"], text=r["text"], source=r["source"], version=r["version"],
+                 client_updates=[{"kind": k, "value": u["value"], "at": u["at"]} for (i, k, _), u in updated.items() if i == r["id"]])
             for r in conn.execute("SELECT * FROM case_context WHERE case_id=? AND deleted_at IS NULL ORDER BY id", (case_id,))]
 
 

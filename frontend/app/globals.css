@@ -94,6 +94,10 @@ tr.revoked td { color:var(--muted); text-decoration:line-through; }
 .caseTabs button { background:none; border:0; border-radius:0; color:var(--ink); font-weight:700; padding:13px 0 10px; border-bottom:4px solid transparent; }
 .caseTabs button:hover:enabled { background:none; border-color:var(--line); }
 .caseTabs button.on, .caseTabs button.on:hover:enabled { border-color:var(--blue); }
+.caseTabs .menu summary { width:auto; height:auto; border:0; border-radius:0; font-size:inherit; padding:13px 0 10px; border-bottom:4px solid transparent; }
+.caseTabs .menu summary:hover, .caseTabs .menu[open] summary { background:none; border-color:var(--line); }
+.caseTabs .menu.on summary { border-color:var(--blue); }
+button.quiet { background:transparent; border-color:transparent; color:var(--muted); } button.quiet:hover:enabled { background:var(--soft); border-color:transparent; color:var(--ink); }
 
 /* ---- numbered lists: documents and cases ---- */
 .folderHead { display:flex; align-items:center; gap:8px; padding:16px 0 4px; border-bottom:2px solid var(--ink); } .folderHead h4 { margin:0; font-size:15px; font-weight:800; }
@@ -104,6 +108,18 @@ tr.revoked td { color:var(--muted); text-decoration:line-through; }
 .itemName .chip { margin-left:8px; }
 .caseItem { padding-top:24px; padding-bottom:24px; } .caseItem .itemName b { font-size:26px; }
 .fileActions { display:flex; gap:14px; align-items:center; }
+
+/* ---- case home: tasks and reviews on the left, people and changes on the right ---- */
+.home { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); gap:0 32px; align-items:start; }
+.home h3 { margin:14px 0 0; padding-bottom:7px; border-bottom:2px solid var(--ink); font-size:18px; font-weight:800; }
+.home section { margin-bottom:18px; }
+.plain { list-style:none; margin:0; padding:0; }
+.plain li { display:flex; align-items:flex-start; gap:12px; padding:11px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.task input[type=checkbox] { flex:none; min-width:0; width:18px; height:18px; margin:2px 0 0; accent-color:var(--blue); cursor:pointer; }
+.task.done b { color:var(--muted); text-decoration:line-through; font-weight:500; }
+.addTask .what { width:100%; } .addTask .row { margin:8px 0 0; }
+.home .more { margin:8px 0; }
+@media (max-width:800px) { .home { grid-template-columns:minmax(0,1fr); } }
 
 /* ---- sign-in ---- */
 .login { min-height:100vh; }
@@ -144,7 +160,7 @@ tr.revoked td { color:var(--muted); text-decoration:line-through; }
 .menu button, .menu .btnlike { justify-content:flex-start; background:transparent; border:0; color:var(--ink); font-weight:500; padding:7px 10px; }
 .menu button:hover:enabled, .menu .btnlike:hover { background:var(--soft); }
 .menu select { margin:4px 4px 2px; font-size:13px; }
-.folderHead .menu > div { right:auto; left:0; }
+.folderHead .menu > div, .toolbar .menu > div { right:auto; left:0; }
 .item:has(.menu[open]) { animation:none; }   /* an animated row would trap its open menu under the next row */
 
 /* ---- editor ---- */
@@ -165,9 +181,10 @@ tr.revoked td { color:var(--muted); text-decoration:line-through; }
 .split { display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:16px; align-items:start; }
 .toolbar { display:flex; gap:2px; align-items:center; flex-wrap:wrap; position:sticky; top:calc(var(--topbar) + 48px); z-index:4; background:var(--surface); border:1px solid var(--line); border-radius:10px 10px 0 0; padding:6px 10px; box-shadow:0 2px 4px -2px rgba(60,64,67,.25); }
 .toolbar select { padding:4px 6px; border-color:transparent; font-weight:500; } .toolbar select:hover:enabled { border-color:var(--control); }
-.toolbar .tool { background:transparent; border:0; color:var(--ink); min-width:30px; height:30px; padding:0 8px; }
+.toolbar .tool { background:transparent; border:0; color:var(--ink); min-width:28px; height:30px; padding:0 5px; }
 .toolbar .tool:hover:enabled { background:var(--soft); }
-.toolbar .sep { width:1px; height:18px; background:var(--line); margin:0 6px; }
+.toolbar .tool.ask { background:var(--accent); color:#fff; padding:0 10px; margin-left:4px; } .toolbar .tool.ask:hover:enabled { background:var(--accent); filter:brightness(1.1); }
+.toolbar .sep { width:1px; height:18px; background:var(--line); margin:0 3px; }
 .paper { background:var(--surface); border:1px solid var(--line); border-top:0; border-radius:0 0 10px 10px; padding:28px 40px 24px; min-height:60vh; counter-reset:clause; }
 .newBranch { margin:12px 0; } .newBranch input { flex:1; }
 
@@ -339,4 +356,25 @@ button.person.go:hover { background:var(--soft); color:var(--ink); }
 .change.removed { background:#fdecea; padding-left:8px; padding-right:8px; }
 .chip.kind-removed { background:#b42318; border-color:#b42318; color:#fff; }
 
-@media (max-width:600px) { .menu > div, .folderHead .menu > div { position:fixed; left:12px; right:12px; top:auto; bottom:12px; width:auto; } }
+@media (max-width:600px) { .menu > div, .folderHead .menu > div, .toolbar .menu > div { position:fixed; left:12px; right:12px; top:auto; bottom:12px; width:auto; } }
+
+/* comments: who can see them, and replies under them */
+.chip.firm{background:#fff3d6;color:#6b4a00}
+.chip.shared{background:#e3f1ff;color:#0b4f8a}
+.chip.official{background:#e4f5e8;color:#1c5c30}
+.reply{margin:8px 0 0 12px;padding-left:10px;border-left:2px solid rgba(0,0,0,.14)}
+label.check{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.compose select{max-width:100%}
+.banner.between{gap:12px;align-items:center;flex-wrap:wrap}
+.said{margin:2px 0;overflow-wrap:anywhere}
+.forYou .count{display:inline-block;min-width:1.6em;padding:0 6px;border-radius:999px;background:#c62f2f;color:#fff;font-size:.75em;text-align:center}
+.row.decide{margin:14px 0}
+.pageTitle .chip{letter-spacing:normal;white-space:nowrap}
+.instr summary { cursor:pointer; } .instr .change { margin:8px 0; }
+.instrDiffers { border-color:var(--bad); }
+/* client questions and Matter Pulse */
+blockquote.wording { margin:8px 0; padding:8px 12px; background:var(--hover); border:1px solid var(--line); border-radius:6px; white-space:pre-wrap; overflow-wrap:anywhere; }
+blockquote.wording.was { color:var(--muted); text-decoration:line-through; }
+.pulseStates { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; margin:8px 0; overflow-wrap:anywhere; }
+.pulseStep { margin-bottom:6px; font-size:1.05em; }
+.pulseRow .row { gap:10px; }

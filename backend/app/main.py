@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+import re
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket
@@ -10,7 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, auth, authz, blocks as B, clock, collab, comments as C, config, crypto, db, files as F, findings, members, reviews as RV, revisions as R, gemini
+from . import ai, auth, authz, blocks as B, clock, collab, comments as C, config, crypto, db, files as F, findings, members, reviews as RV, revisions as R, gemini, tasks as T, visibility as V, for_you as FY, instructions as IC, story as ST, client_questions as CQ
 from .hub import hub
 
 logging.basicConfig(level=logging.INFO)
@@ -49,6 +50,8 @@ async def _startup():
     try:
         if not conn.execute("SELECT name FROM sqlite_master WHERE name='users'").fetchone():
             db.init_db(conn)
+        else:
+            db.upgrade(conn)
     finally:
         conn.close()
     if not os.environ.get("NO_AI_LOOP"):
@@ -68,6 +71,8 @@ async def _fb(r, e): return _err(403, "Your role does not allow this action.", "
 async def _ar(r, e): return _err(403, "Your access to this case was removed.", "access_revoked")
 @app.exception_handler(RV.Conflict409)
 async def _c409(r, e): return _err(409, str(e), "conflict")
+@app.exception_handler(CQ.Conflict)
+async def _cqc(r, e): return _err(409, str(e), "conflict")
 @app.exception_handler(collab.ConflictStale)
 async def _cstale(r, e): return _err(409, str(e), "conflict_changed_again")
 @app.exception_handler(ValueError)
@@ -97,12 +102,18 @@ def get_conn():
         conn.close()
 
 
+CLIENT_ROUTES = re.compile(r"/api/(me|logout|client/questions(/[^/]+/answer)?)")
+
+
 def me(request: Request, conn=Depends(get_conn)):
     h = request.headers.get("authorization", "")
     token = h[7:] if h.lower().startswith("bearer ") else None
     u = auth.user_from_token(conn, token)
     if not u:
         raise HTTPException(401, "Not signed in")
+    # A client may use these routes and no other: refused here, before any route runs.
+    if authz.is_client(conn, u["id"]) and not CLIENT_ROUTES.fullmatch(request.url.path):
+        raise authz.NotFound()
     return u["id"]
 
 
@@ -133,7 +144,7 @@ def whoami(conn=Depends(get_conn), uid=Depends(me)):
     for cid in authz.allowed_case_ids(conn, uid):
         c = conn.execute("SELECT c.id,c.name,c.code,cl.name client, f.name firm FROM cases c JOIN clients cl ON cl.id=c.client_id JOIN firms f ON f.id=c.firm_id WHERE c.id=?", (cid,)).fetchone()
         cases.append({**dict(c), "role": authz.authorize(conn, uid, "read", cid).role})
-    return {"user": dict(u), "firm": firm["name"], "cases": cases}
+    return {"user": dict(u), "firm": firm["name"], "cases": cases, "is_client": authz.is_client(conn, uid)}
 
 
 # ------------------------------------------------------------------ case overview
@@ -163,16 +174,52 @@ def case_overview(case_id: str, conn=Depends(get_conn), uid=Depends(me)):
     for d in conn.execute("SELECT * FROM documents WHERE case_id=? ORDER BY title", (case_id,)):
         brs = [dict(id=b["id"], name=b["name"], head=b["head_revision_id"]) for b in conn.execute("SELECT * FROM branches WHERE document_id=? ORDER BY created_at", (d["id"],))]
         docs.append({"id": d["id"], "title": d["title"], "file_id": d["file_id"], "branches": brs})
-    reviews = [dict(id=r["id"], title=r["title"], state=r["state"], document_id=r["document_id"]) for r in conn.execute("SELECT * FROM review_requests WHERE case_id=? ORDER BY created_at DESC", (case_id,))]
+    reviews = [dict(id=r["id"], title=r["title"], state=r["state"], document_id=r["document_id"], source_branch_id=r["source_branch_id"], target_branch_id=r["target_branch_id"]) for r in conn.execute("SELECT * FROM review_requests WHERE case_id=? ORDER BY created_at DESC", (case_id,))]
     act = []
+    flags = V.comment_flags(conn, case_id)
     for a in conn.execute("SELECT * FROM audit_log WHERE case_id=? ORDER BY id DESC LIMIT 2000", (case_id,)):
+        detail = V.activity_row(conn, case_id, g.role, a, flags)
+        if detail is None:
+            continue
         who = conn.execute("SELECT name FROM users WHERE id=?", (a["actor_id"],)).fetchone()
-        act.append(dict(ts=a["ts"], action=a["action"], actor=who["name"] if who else "system", target=a["target_type"], revision=a["revision_id"], detail=a["detail"],
+        act.append(dict(ts=a["ts"], action=a["action"], actor=who["name"] if who else "system", target=a["target_type"], revision=a["revision_id"], detail=detail,
                         name=_activity_name(conn, a["target_type"], a["target_id"])))
     return {"ai_gemini": {"configured": gemini.configured(), "allowed": ai.service_allowed(conn, case_id, "gemini")},
             "case": {"id": c["id"], "name": c["name"], "code": c["code"], "client": c["client"], "firm": c["firm"]}, "role": g.role,
             "tree": tree, "documents": docs, "team": members.team(conn, uid, case_id), "reviews": reviews, "activity": act,
-            "context": ai.list_context(conn, uid, case_id)}
+            "context": ai.list_context(conn, uid, case_id),
+            "tasks": T.listing(conn, uid, case_id), "working_now": hub.working_in(conn, case_id),
+            "for_you": FY.listing(conn, uid, case_id, g.role)}
+
+
+class TaskIn(BaseModel):
+    title: str
+    assignee_id: str
+    due_date: str | None = None
+    branch_id: str | None = None
+
+
+class TaskChange(BaseModel):
+    done: bool | None = None
+    assignee_id: str | None = None
+    due_date: str | None = None
+
+
+@app.post("/api/cases/{case_id}/tasks")
+def task_add(case_id: str, b: TaskIn, conn=Depends(get_conn), uid=Depends(me)):
+    return {"id": T.create(conn, uid, case_id, b.title, b.assignee_id, b.due_date, b.branch_id)}
+
+
+@app.patch("/api/tasks/{task_id}")
+def task_change(task_id: str, b: TaskChange, conn=Depends(get_conn), uid=Depends(me)):
+    T.update(conn, uid, task_id, b.done, b.assignee_id, b.due_date)
+    return {"ok": True}
+
+
+@app.delete("/api/tasks/{task_id}")
+def task_remove(task_id: str, conn=Depends(get_conn), uid=Depends(me)):
+    T.delete(conn, uid, task_id)
+    return {"ok": True}
 
 
 @app.get("/api/cases/{case_id}/team")
@@ -337,7 +384,7 @@ def import_doc(file_id: str, b: NameIn | None = None, conn=Depends(get_conn), ui
 @app.get("/api/files/{file_id}/reference-check")
 def ref_check(file_id: str, conn=Depends(get_conn), uid=Depends(me)):
     g = authz.authorize_resource(conn, uid, "read", "file", file_id)
-    return findings.reference_check(conn, g.case_id, file_id)
+    return findings.reference_check(conn, g.case_id, file_id, g.role)
 
 
 @app.get("/api/search")
@@ -394,6 +441,16 @@ def branch(bid: str, conn=Depends(get_conn), uid=Depends(me)):
                               by=who["name"] if who else "?", at=c["created_at"]))
     return {**snap, "name": br["name"], "document": {"id": d["id"], "title": d["title"], "case_id": g.case_id, "file_id": d["file_id"], "source_version_id": d["source_version_id"]},
             "branches": others, "role": g.role, "comments": C.list_for_branch(conn, uid, bid), "conflicts": conflicts}
+
+
+@app.get("/api/branches/{bid}/blocks/{block_id}/story")
+def clause_story(bid: str, block_id: str, conn=Depends(get_conn), uid=Depends(me)):
+    return ST.story(conn, uid, bid, block_id)
+
+
+@app.get("/api/branches/{bid}/instruction-check")
+def instruction_check(bid: str, conn=Depends(get_conn), uid=Depends(me)):
+    return {"items": IC.for_branch(conn, uid, bid)}
 
 
 @app.get("/api/branches/{bid}/history")
@@ -494,19 +551,40 @@ class CommentIn(BaseModel):
     start: int | None = None
     end: int | None = None
     quote: str | None = None
+    internal: bool | None = None
+    mentions: list[str] = []
 
 
-def _push_document(conn, branch_id):
+def _push_document(conn, branch_id, firm_only=False):
     """Comments belong to the document, so every open draft of it should show them."""
     for b in conn.execute("SELECT id FROM branches WHERE document_id=(SELECT document_id FROM branches WHERE id=?)", (branch_id,)).fetchall():
-        hub.notify_threadsafe(b["id"])
+        hub.notify_threadsafe(b["id"], firm_only)
 
 
 @app.post("/api/branches/{bid}/comments")
 def add_comment(bid: str, b: CommentIn, conn=Depends(get_conn), uid=Depends(me)):
-    cid = C.add_comment(conn, uid, bid, b.block_id, b.body, b.start, b.end, b.quote)
-    _push_document(conn, bid)
+    cid = C.add_comment(conn, uid, bid, b.block_id, b.body, b.start, b.end, b.quote, b.internal, b.mentions)
+    _push_document(conn, bid, bool(conn.execute("SELECT internal FROM comments WHERE id=?", (cid,)).fetchone()["internal"]))
     return {"id": cid}
+
+
+class ReplyIn(BaseModel):
+    body: str
+    mentions: list[str] = []
+
+
+@app.post("/api/comments/{cid}/replies")        # these two must stay above /{state}, which would catch them
+def add_reply(cid: str, b: ReplyIn, conn=Depends(get_conn), uid=Depends(me)):
+    rid = C.add_reply(conn, uid, cid, b.body, b.mentions)
+    row = conn.execute("SELECT branch_id, internal FROM comments WHERE id=?", (rid,)).fetchone()
+    _push_document(conn, row["branch_id"], bool(row["internal"]))
+    return {"id": rid}
+
+
+@app.post("/api/comments/{cid}/seen")
+def comment_seen(cid: str, conn=Depends(get_conn), uid=Depends(me)):
+    C.mark_seen(conn, uid, cid)
+    return {"ok": True}
 
 
 @app.post("/api/comments/{cid}/{state}")
@@ -514,7 +592,8 @@ def comment_state(cid: str, state: str, conn=Depends(get_conn), uid=Depends(me))
     if state not in ("resolved", "open"):
         raise HTTPException(400, "bad state")
     C.set_state(conn, uid, cid, state)
-    _push_document(conn, conn.execute("SELECT branch_id FROM comments WHERE id=?", (cid,)).fetchone()["branch_id"])
+    row = conn.execute("SELECT branch_id, internal FROM comments WHERE id=?", (cid,)).fetchone()
+    _push_document(conn, row["branch_id"], bool(row["internal"]))
     return {"ok": True}
 
 
@@ -544,11 +623,12 @@ def submit(rid: str, conn=Depends(get_conn), uid=Depends(me)):
 class RCommentIn(BaseModel):
     body: str
     kind: str = "comment"
+    internal: bool | None = None
 
 
 @app.post("/api/reviews/{rid}/comments")
 def rcomment(rid: str, b: RCommentIn, conn=Depends(get_conn), uid=Depends(me)):
-    RV.review_comment(conn, uid, rid, b.body, "changes" if b.kind == "changes" else "comment")
+    RV.review_comment(conn, uid, rid, b.body, "changes" if b.kind == "changes" else "comment", b.internal)
     return {"ok": True}
 
 
@@ -705,6 +785,60 @@ class SvcIn(BaseModel):
 def ai_svc(case_id: str, b: SvcIn, conn=Depends(get_conn), uid=Depends(me)):
     ai.set_service(conn, uid, case_id, b.provider, b.allowed)
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ client questions, clause approval, Matter Pulse
+class AskIn(BaseModel):
+    question: str
+    wording: str
+    client_id: str
+
+
+class AnswerIn(BaseModel):
+    answer: str
+    note: str = ""
+
+
+class WordingIn(BaseModel):
+    wording: str
+
+
+@app.get("/api/cases/{case_id}/clients")
+def case_clients(case_id: str, conn=Depends(get_conn), uid=Depends(me)):
+    return CQ.clients(conn, uid, case_id)
+
+
+@app.delete("/api/cases/{case_id}/clients/{client_id}")
+def client_remove(case_id: str, client_id: str, conn=Depends(get_conn), uid=Depends(me)):
+    CQ.remove_client(conn, uid, case_id, client_id)
+    return {"ok": True}
+
+
+@app.post("/api/branches/{branch_id}/blocks/{block_id}/questions")
+def client_ask(branch_id: str, block_id: str, b: AskIn, conn=Depends(get_conn), uid=Depends(me)):
+    return {"id": CQ.ask(conn, uid, branch_id, block_id, b.question, b.wording, b.client_id)}
+
+
+@app.get("/api/client/questions")
+def client_list(conn=Depends(get_conn), uid=Depends(me)):
+    return CQ.mine(conn, uid)
+
+
+@app.post("/api/client/questions/{question_id}/answer")
+def client_answer(question_id: str, b: AnswerIn, conn=Depends(get_conn), uid=Depends(me)):
+    CQ.answer(conn, uid, question_id, b.answer, b.note)
+    return {"ok": True}
+
+
+@app.post("/api/branches/{branch_id}/blocks/{block_id}/approve")
+def clause_approve(branch_id: str, block_id: str, b: WordingIn, conn=Depends(get_conn), uid=Depends(me)):
+    CQ.approve_clause(conn, uid, branch_id, block_id, b.wording)
+    return {"ok": True}
+
+
+@app.get("/api/cases/{case_id}/pulse")
+def matter_pulse(case_id: str, conn=Depends(get_conn), uid=Depends(me)):
+    return CQ.pulse(conn, uid, case_id)
 
 
 # ------------------------------------------------------------------ websocket + static UI

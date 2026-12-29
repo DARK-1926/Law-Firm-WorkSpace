@@ -82,10 +82,12 @@ export function useSharedDoc(branchId: string | null, userId: string | null) {
   const connect = () => {
     const c = s.current;
     if (c.dead || c.forced || !branchId) return;
+    clearTimeout(c.reconn);                          // never two connections at once
     const ws = new WebSocket(wsUrl());
     c.ws = ws;
     ws.onopen = () => { ws.send(JSON.stringify({ type: "auth", token: getToken() })); };
     ws.onmessage = (ev) => {
+      if (c.ws !== ws) return;                       // a connection that has been replaced
       const m = JSON.parse(ev.data);
       if (m.type === "auth_ok") { send({ type: "subscribe", branch_id: branchId }); }
       else if (m.type === "snapshot" || m.type === "update") {
@@ -136,7 +138,7 @@ export function useSharedDoc(branchId: string | null, userId: string | null) {
         ids.forEach((id) => (c.held[id] = sig(id)));
         c.inflight = null;
         if (m.code === "forbidden") c.paused = true;
-        setHeldIds(ids);
+        setHeldIds(Object.keys(c.held).filter(isHeld));
         setMessage(m.code === "forbidden"
           ? "Your role does not allow editing here. Your change was NOT saved; the text is still shown so you can copy it."
           : "The server refused this change (" + (m.detail || m.code) + "). It was NOT saved. Your text is still here: fix that paragraph to send it again.");
@@ -152,6 +154,7 @@ export function useSharedDoc(branchId: string | null, userId: string | null) {
       }
     };
     ws.onclose = () => {
+      if (c.ws !== ws) return;                       // closing late must not take the new one offline
       c.connected = false;
       setPlaces([]);
       if (c.dead || c.forced) { refreshStatus(); return; }

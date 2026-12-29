@@ -2,21 +2,17 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, apiBlob, download, fmtTime } from "../lib/api";
 import ReviewTable from "./ReviewTable";
+import CaseHome from "./CaseHome";
+import MatterPulse from "./MatterPulse";
 import Icon from "../lib/icons";
+import Menu from "./Menu";
 import { grouped } from "../lib/activity";
+import { draftName, stateName } from "../lib/names";
 
-const TABS = ["documents", "team", "branches", "reviews", "review-table", "context", "activity"];
-const TAB_LABEL: any = { documents: "Documents", team: "Team", branches: "Branches", reviews: "Reviews", "review-table": "Review table", context: "AI context", activity: "Activity" };
-
-// "More actions" for one row. The browser keeps only one open (same name); picking a button closes it.
-function Menu({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <details className="menu" name="rowmenu">
-      <summary aria-label={label} title={label}><Icon name="more" size={18} /></summary>
-      <div onClick={(e) => { if ((e.target as HTMLElement).closest("button")) e.currentTarget.parentElement!.removeAttribute("open"); }}>{children}</div>
-    </details>
-  );
-}
+// the everyday screens are tabs; the rest sit under "More"
+const MAIN = ["home", "documents", "reviews", "pulse", "context"];
+const MORE = ["review-table", "team", "activity"];
+const TAB_LABEL: any = { home: "Home", documents: "Documents", reviews: "Approvals", pulse: "Matter Pulse", context: "Client instructions", "review-table": "Values to check", team: "Team", activity: "Activity" };
 
 export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab: string; me: any; go: (h: string) => void }) {
   const [shown, setShown] = useState(40);       // activity lines on screen
@@ -49,7 +45,11 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
 
   if (!d) return <div className="page">{loadErr ? <div className="banner danger" role="alert">{loadErr} <a href="#/">Back</a></div> : <p className="empty">Loading…</p>}</div>;
   const isPartner = d.role === "partner", canUpload = d.role !== "invited_reviewer";
-  const tab_ = TABS.includes(tab) ? tab : "documents";
+  const mayOpen = (t: string) => (t !== "context" && t !== "pulse") || canUpload;            // client instructions are the firm's business
+  const tabs = MAIN.filter(mayOpen), more = MORE.filter(mayOpen);
+  const asked = tab === "branches" ? "documents" : tab;                                      // copies are listed under each document
+  const tab_ = tabs.includes(asked) || more.includes(asked) ? asked : "home";
+  const tabButton = (t: string) => <button key={t} className={t === tab_ ? "on" : ""} aria-current={t === tab_ ? "page" : undefined} onClick={() => go(`#/case/${caseId}/${t}`)}>{TAB_LABEL[t]}</button>;
   const tree = d.tree;
   const kids = (parent: string | null) => tree.folders.filter((f: any) => f.parent_id === parent);
   const filesIn = (folder: string | null) => tree.files.filter((f: any) => f.folder_id === folder);
@@ -66,6 +66,8 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
     go("#/branch/" + r.branch_id);
   };
 
+  const draftsOf = (f: any) => d.documents.filter((x: any) => x.file_id === f.id);   // a newer version can have its own draft
+
   // one flat numbered list; a folder is a heading that carries its full path
   let row = 0;
   const renderFolder = (parent: string | null, trail: string[]): any => (
@@ -80,19 +82,20 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
             <div className="itemName"><b>{f.name}</b>
               <span className="small">{isPdf ? "PDF" : "Word"}, {latest ? new Date(latest.uploaded_at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : ""}
                 {f.archived && <span className="chip">archived</span>}
-                {f.review_source && <span className="chip on" title="Its values are compared in the review table">review source</span>}</span>
+                {f.review_source && <span className="chip on" title="Its figures are listed under More, Values to check">values checked</span>}</span>
+              {draftsOf(f).some((x: any) => x.branches.length > 1 || draftsOf(f).length > 1) && draftsOf(f).map((x: any) => <span key={x.id} className="small">{draftsOf(f).length > 1 ? x.title : "Copies"}: {x.branches.map((b: any) => <a key={b.id} className="chip" href={"#/branch/" + b.id}>{draftName(b.name)}</a>)}</span>)}
               {f.versions.length > 1 && <span className="small">versions: {f.versions.map((v: any) => <a key={v.id} href="#" onClick={(e) => { e.preventDefault(); go(`#/case/${caseId}/documents?text=${v.id}`); }}> v{v.version_no}</a>)}</span>}
             </div>
             <div className="fileActions">
               {f.document_id
-                ? <button className="link" onClick={() => go("#/branch/" + d.documents.find((x: any) => x.id === f.document_id).branches[0].id)}>Open editor</button>
+                ? <button className="link" onClick={() => go("#/branch/" + d.documents.find((x: any) => x.id === f.document_id).branches[0].id)}>Open</button>
                 : <button className="link" onClick={() => (isPdf ? run(() => showPdf(latest, f.name)) : go(`#/case/${caseId}/documents?text=${latest.id}`))}>Preview</button>}
               <Menu label={"More actions for " + f.name}>
                 {f.document_id && <button onClick={() => (isPdf ? run(() => showPdf(latest, f.name)) : go(`#/case/${caseId}/documents?text=${latest.id}`))}>Preview</button>}
                 <button onClick={() => download(`/api/file-versions/${latest.id}/download`, f.name)}>Download</button>
                 {f.document_id && !isPdf && canUpload && latest.version_no > 1 && <button onClick={() => run(() => makeDraft(f, latest, `${f.name} (version ${latest.version_no})`))}>New draft from version {latest.version_no}</button>}
-                {canUpload && <button onClick={() => run(() => api(`/api/files/${f.id}/review-source`, { body: { on: !f.review_source } }))}>{f.review_source ? "Remove from review table" : "Use in review table"}</button>}
-                {!f.document_id && !isPdf && canUpload && <button onClick={() => run(() => makeDraft(f, latest))}>Make editable draft</button>}
+                {canUpload && <button onClick={() => run(() => api(`/api/files/${f.id}/review-source`, { body: { on: !f.review_source } }))}>{f.review_source ? "Stop checking its values" : "Check its values"}</button>}
+                {!f.document_id && !isPdf && canUpload && <button onClick={() => run(() => makeDraft(f, latest))}>Make it editable</button>}
                 {canUpload && <label className="btnlike">Upload new version<input type="file" className="vh" accept=".docx,.pdf" onChange={(e) => { const fl = e.target.files?.[0]; if (fl) run(async () => { const fd = new FormData(); fd.append("file", fl); await api(`/api/files/${f.id}/versions`, { form: fd }); }); }} /></label>}
                 {canUpload && <button onClick={() => run(() => api(`/api/files/${f.id}/archive`, { body: { on: !f.archived } }))}>{f.archived ? "Restore from archive" : "Archive"}</button>}
                 {canUpload && <button onClick={() => { const n = prompt("New file name", f.name); if (n) run(() => api(`/api/files/${f.id}/rename`, { body: { name: n } })); }}>Rename</button>}
@@ -121,20 +124,22 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
 
   return (
     <div className="shell">
-      <header className={"band" + (tab_ === "documents" ? " big" : "")}>
+      <header className={"band" + (tab_ === "home" ? " big" : "")}>
         <a href="#/" className="back" onClick={(e) => { e.preventDefault(); go("#/"); }}><Icon name="back" />All cases</a>
         <h1>{d.case.name}</h1>
         <p>{d.case.client}. You are {d.role === "invited_reviewer" ? "an invited reviewer" : d.role === "editor" ? "an editor" : "a partner"}.</p>
-        {tab_ === "documents" && <dl className="stats">
+        {tab_ === "home" && <dl className="stats">
           <div><dt>documents</dt><dd>{tree.files.length}</dd></div>
-          {toReview !== null && <div><dt>to review</dt><dd>{toReview}</dd></div>}
+          <div><dt>open tasks</dt><dd>{d.tasks.filter((t: any) => !t.done).length}</dd></div>
+          <div><dt>{d.role === "partner" ? "to approve" : "in review"}</dt><dd>{d.reviews.filter((r: any) => r.state === "In Review").length}</dd></div>
+          {toReview !== null && <div><dt>values to check</dt><dd>{toReview}</dd></div>}
           <div><dt>people</dt><dd>{d.team.filter((m: any) => m.active).length}</dd></div>
         </dl>}
       </header>
-      <nav className="caseTabs">{TABS.map((t) => <button key={t} className={t === tab_ ? "on" : ""} aria-current={t === tab_ ? "page" : undefined} onClick={() => go(`#/case/${caseId}/${t}`)}>{TAB_LABEL[t]}</button>)}</nav>
+      <nav className="caseTabs">{tabs.map(tabButton)}<Menu label="More screens" text={more.includes(tab_) ? TAB_LABEL[tab_] : "More"} on={more.includes(tab_)}>{more.map(tabButton)}</Menu></nav>
       <div className="content">
       <div className="contentHead">
-        {tab_ !== "documents" && <h3>{TAB_LABEL[tab_]}</h3>}
+        {tab_ !== "home" && <h3>{TAB_LABEL[tab_]}</h3>}
         <span className="grow" />
         <input placeholder="Search this case…" aria-label="Search this case" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && api(`/api/search?q=${encodeURIComponent(q)}&case_id=${caseId}`).then(setHits)} />
         <button className="ghost" onClick={() => api(`/api/search?q=${encodeURIComponent(q)}&case_id=${caseId}`).then(setHits)}><Icon name="search" />Search</button>
@@ -144,6 +149,10 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
       {hits && <div className="box"><b>{hits.length} result(s)</b> <button className="ghost small" onClick={() => setHits(null)}>close</button>
         {hits.map((h, i) => <div key={i}><Icon name="file" /> {h.branch_id ? <a href={"#/branch/" + h.branch_id}>{h.name}</a>
           : h.version_id ? <button className="link" onClick={() => (h.name.toLowerCase().endsWith(".pdf") ? run(() => showPdf({ id: h.version_id }, h.name)) : go(`#/case/${caseId}/documents?text=${h.version_id}`))}>{h.name}</button> : h.name} <span className="small">…{h.snippet}…</span></div>)}</div>}
+
+      {tab_ === "home" && <CaseHome caseId={caseId} d={d} me={me} run={run} go={go} />}
+
+      {tab_ === "pulse" && <MatterPulse caseId={caseId} d={d} me={me} run={run} go={go} />}
 
       {tab_ === "documents" && (
         <div>
@@ -171,37 +180,31 @@ export default function CaseView({ caseId, tab, me, go }: { caseId: string; tab:
           <p className="small">The invited person signs in and pastes the token on their “Your cases” page.</p>
         </div>)}
 
-      {tab_ === "branches" && (
-        <div>
-          {d.documents.map((doc: any) => <div key={doc.id} className="box"><b>{doc.title}</b>
-            <div className="row">{doc.branches.map((b: any) => <a key={b.id} className="chip big" href={"#/branch/" + b.id}>{b.name}</a>)}</div></div>)}
-          {d.documents.length === 0 && <p className="empty">No editable drafts yet. In Documents, open the ⋯ menu on a Word file and press “Make editable draft”.</p>}
-        </div>)}
-
       {tab_ === "reviews" && (
         <div>
-          {d.reviews.map((r: any) => <div key={r.id} className="row box"><a href={"#/review/" + r.id}><b>{r.title}</b></a><span className={"chip st-" + r.state.replace(/ /g, "")}>{r.state}</span></div>)}
-          {d.reviews.length === 0 && <p className="empty">No review requests yet.</p>}
+          {d.reviews.map((r: any) => <div key={r.id} className="row box"><a href={"#/review/" + r.id}><b>{r.title}</b></a><span className={"chip st-" + r.state.replace(/ /g, "")}>{stateName(r.state)}</span></div>)}
+          {d.reviews.length === 0 && <p className="empty">Nothing is waiting for approval.{canUpload && " To ask for one: open a document, press “Work on my own copy”, make your change, then “Send for partner approval”."}</p>}
           {canUpload && d.documents.length > 0 && (
-            <div className="box"><b>Request a review (merge one branch into another)</b>
+            <details className="more"><summary>Ask for approval of another copy</summary><div className="box">
               <div className="row">
-                <select value={newRev.source} onChange={(e) => setNewRev({ ...newRev, source: e.target.value })}><option value="">Source branch…</option>{d.documents.flatMap((x: any) => x.branches.map((b: any) => <option key={b.id} value={b.id}>{x.title}: {b.name}</option>))}</select>
+                <select aria-label="Changes from" value={newRev.source} onChange={(e) => setNewRev({ ...newRev, source: e.target.value })}><option value="">Changes from…</option>{d.documents.flatMap((x: any) => x.branches.map((b: any) => <option key={b.id} value={b.id}>{x.title}: {draftName(b.name)}</option>))}</select>
                 <span>into</span>
-                <select value={newRev.target} onChange={(e) => setNewRev({ ...newRev, target: e.target.value })}><option value="">Target branch…</option>{d.documents.flatMap((x: any) => x.branches.map((b: any) => <option key={b.id} value={b.id}>{x.title}: {b.name}</option>))}</select>
+                <select aria-label="Into" value={newRev.target} onChange={(e) => setNewRev({ ...newRev, target: e.target.value })}><option value="">Into…</option>{d.documents.flatMap((x: any) => x.branches.map((b: any) => <option key={b.id} value={b.id}>{x.title}: {draftName(b.name)}</option>))}</select>
                 <input placeholder="Title" value={newRev.title} onChange={(e) => setNewRev({ ...newRev, title: e.target.value })} />
-                <button onClick={() => run(async () => { const r = await api("/api/reviews", { body: { source_branch_id: newRev.source, target_branch_id: newRev.target, title: newRev.title || "Review" } }); go("#/review/" + r.id); })}>Create</button></div></div>)}
+                <button onClick={() => run(async () => { const r = await api("/api/reviews", { body: { source_branch_id: newRev.source, target_branch_id: newRev.target, title: newRev.title || "Review" } }); go("#/review/" + r.id); })}>Create</button></div></div></details>)}
         </div>)}
 
       {tab_ === "review-table" && <ReviewTable caseId={caseId} role={d.role} files={tree.files} go={go} />}
 
       {tab_ === "context" && (
         <div>
-          <p className="small">Case-specific instructions that may be sent (with their source) to the AI service for this case only. Editing or deleting one makes older AI proposals "context changed".</p>
-          {d.context.map((c: any) => <div key={c.id} className="box row between"><div>{c.text}<div className="small">Source: {c.source}, version {c.version}</div></div>
+          <p className="small">What the client has asked for. Drafts are checked against these. When you use AI rewrite, they may be sent (with their source) to the AI service for this case only, and changing one marks older AI suggestions “context changed”.</p>
+          {d.context.map((c: any) => <div key={c.id} className="box row between"><div>{c.text}<div className="small">Source: {c.source}, version {c.version}</div>
+            {c.client_updates?.map((u: any) => <div key={u.kind} className="small warnText">The client has since confirmed {u.value} ({fmtTime(u.at)}). The draft is checked against that.</div>)}</div>
             {canUpload && <div className="row"><button className="ghost small" onClick={() => { const t = prompt("Correct the instruction", c.text); if (t) run(() => api(`/api/context/${c.id}`, { method: "PUT", body: { text: t, source: c.source } })); }}>Correct</button>
               <button className="ghost small" onClick={() => run(() => api(`/api/context/${c.id}`, { method: "DELETE" }))}>Delete</button></div>}</div>)}
           {canUpload && <div className="box"><input placeholder="Instruction" value={ctxText} onChange={(e) => setCtxText(e.target.value)} /><input placeholder="Source (document name)" value={ctxSrc} onChange={(e) => setCtxSrc(e.target.value)} />
-            <button onClick={() => run(async () => { await api(`/api/cases/${caseId}/context`, { body: { text: ctxText, source: ctxSrc || "added by hand" } }); setCtxText(""); setCtxSrc(""); })}>Add</button></div>}
+            <button disabled={!ctxText.trim()} onClick={() => run(async () => { await api(`/api/cases/${caseId}/context`, { body: { text: ctxText, source: ctxSrc || "added by hand" } }); setCtxText(""); setCtxSrc(""); })}>Add</button></div>}
           {isPartner && <div className="box small"><b>AI services for this case.</b> The demo (prepared replies) stays on this computer.
             <label style={{ display: "flex", gap: 8, alignItems: "center", margin: "8px 0" }}><input type="checkbox" style={{ flex: "none", width: "auto" }} checked={!!d.ai_gemini?.allowed} onChange={(e) => run(() => api(`/api/cases/${caseId}/ai-services`, { method: "PUT", body: { provider: "gemini", allowed: e.target.checked } }))} /> Allow Google Gemini to receive selected text and case instructions</label>
             {!d.ai_gemini?.configured && <div>Gemini is not set up on this server (no GEMINI_API_KEY).</div>}</div>}

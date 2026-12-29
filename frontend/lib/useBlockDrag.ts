@@ -13,6 +13,7 @@ export function useBlockDrag(ids: string[], drop: (id: string, targetId: string,
   const y = useRef(0);
   const from = useRef(0);
   const moved = useRef(false);                             // a press or tap on the handle moves nothing
+  const finger = useRef(0);                                // only the pointer that started the drag steers it
 
   const show = (d: Drag | null) => { live.current = d; setDrag(d); };
 
@@ -39,26 +40,29 @@ export function useBlockDrag(ids: string[], drop: (id: string, targetId: string,
       frame = requestAnimationFrame(scroll);
     };
     const move = (e: PointerEvent) => {
+      if (e.pointerId !== finger.current) return;
       y.current = e.clientY;
       if (Math.abs(e.clientY - from.current) > 5) moved.current = true;
       if (moved.current) aim();
     };
-    const up = () => { const d = live.current; show(null); if (d?.over) done.current(d.id, d.over, d.after); };
+    const up = (e: PointerEvent) => { if (e.pointerId !== finger.current) return; const d = live.current; show(null); if (d?.over) done.current(d.id, d.over, d.after); };
     const cancel = () => show(null);
+    const lost = (e: PointerEvent) => { if (e.pointerId === finger.current) cancel(); };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") cancel(); };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", cancel); window.addEventListener("keydown", key);
+    window.addEventListener("pointercancel", lost); window.addEventListener("keydown", key);
     frame = requestAnimationFrame(scroll);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel); window.removeEventListener("keydown", key);
+      window.removeEventListener("pointercancel", lost); window.removeEventListener("keydown", key);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
   const start = (id: string) => (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || (live.current && e.pointerId !== finger.current)) return;
+    finger.current = e.pointerId;
     e.preventDefault();
     y.current = from.current = e.clientY;
     moved.current = false;

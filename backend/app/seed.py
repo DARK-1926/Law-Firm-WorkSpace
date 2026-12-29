@@ -2,13 +2,14 @@
 Deletes the database and encrypted blobs, then rebuilds firms, users, memberships, folders, the 8 starting
 documents (07 is kept back for the source-replacement check) and editable drafts. Safe to run repeatedly."""
 import argparse
+import datetime
 import hashlib
 import json
 import shutil
 import sys
 from pathlib import Path
 
-from . import auth, clock, config, db, files as F, ai
+from . import auth, clock, config, db, files as F, ai, tasks as T
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "sample_data"
@@ -16,6 +17,7 @@ SAMPLE = ROOT / "sample_data"
 PASSWORDS = {  # local TEST passwords only (documented in README)
     "maya": "Demo-Maya-2027!", "arjun": "Demo-Arjun-2027!", "nisha": "Demo-Nisha-2027!",
     "kabir": "Demo-Kabir-2027!", "leena": "Demo-Leena-2027!",
+    "priya": "Demo-Priya-2027!",                      # the demo client
 }
 USERNAME = {"A-PARTNER": "maya", "A-EDITOR-1": "arjun", "A-EDITOR-2": "nisha", "A-REVIEWER": "kabir", "B-MEMBER": "leena"}
 
@@ -40,6 +42,20 @@ def verify_pack():
     return man
 
 
+def add_demo_client(conn):
+    """The demo client of the Sahyadri case. Safe on a database that already holds work: adds her once, changes nothing else."""
+    A = "A-ACQ-001"
+    with db.tx(conn):
+        case = conn.execute("SELECT client_id FROM cases WHERE id=?", (A,)).fetchone()
+        if case is None or conn.execute("SELECT 1 FROM users WHERE username='priya'").fetchone():
+            return
+        name = conn.execute("SELECT name FROM clients WHERE id=?", (case["client_id"],)).fetchone()["name"]
+        conn.execute("INSERT OR IGNORE INTO firms VALUES(?,?)", ("FIRM-CLIENT-SAHYADRI", name + " (client)"))     # never the law firm's row
+        conn.execute("INSERT INTO users(id,firm_id,username,name,email,password_hash) VALUES(?,?,?,?,?,?)",
+                     ("A-CLIENT-1", "FIRM-CLIENT-SAHYADRI", "priya", "Priya Nair", "priya@sahyadri.example", auth.hash_password(PASSWORDS["priya"])))
+        conn.execute("INSERT INTO client_access(user_id,case_id,granted_at) VALUES(?,?,?)", ("A-CLIENT-1", A, clock.now()))
+
+
 def seed(reset=True):
     clock.reset()
     if reset:
@@ -61,6 +77,7 @@ def seed(reset=True):
                          (u["id"], u["firm_id"], un, u["name"], u["email"], auth.hash_password(PASSWORDS[un])))
         for m in seed_json["matter_memberships"]:
             conn.execute("INSERT INTO memberships(user_id,case_id,role,granted_at) VALUES(?,?,?,?)", (m["user_id"], m["matter_id"], m["role"], clock.now()))
+    add_demo_client(conn)
     S = SAMPLE / "sources"
     rd = lambda n: (S / n).read_bytes()
     ids = {}
@@ -85,6 +102,16 @@ def seed(reset=True):
     ids["note_doc"] = F.import_as_document(conn, "A-EDITOR-1", ids["03_bilingual_client_note.docx"]["file_id"], "Client note (English/Hindi)")
     ai.add_context(conn, "A-PARTNER", A, "Preserve the confidentiality clause.", "03_bilingual_client_note.docx (client instruction, 18 June 2027)")
     ai.add_context(conn, "A-PARTNER", A, "Keep the liability amount unchanged unless the partner approves a change.", "05_requested_amendments.docx (review requirement)")
+    # a few made-up tasks, dated around today, so the case home page has something to show
+    who = {r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM users")}
+    main = ids["agreement_doc"][1]
+    for title, person, days, branch in (
+            ("Confirm the effective date with the seller", "arjun", -1, main),
+            ("Check the liability cap against the client's instruction", "arjun", 1, main),
+            ("Review the confidentiality clause", "maya", 0, main),
+            ("Send the client the list of missing papers", "nisha", 3, None)):
+        due = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+        T.create(conn, who["maya"], A, title, who[person], due, branch)
     conn.close()
     return ids
 
@@ -92,6 +119,13 @@ def seed(reset=True):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--reset", action="store_true", help="delete all data first (default)")
-    ap.parse_args()
-    seed(True)
-    print("Seed complete. Users: maya, arjun, nisha, kabir, leena (see README for passwords).")
+    ap.add_argument("--add-client", action="store_true", help="only add the demo client to the existing database; keeps all work")
+    if ap.parse_args().add_client:
+        conn = db.connect()
+        db.upgrade(conn)
+        add_demo_client(conn)
+        conn.close()
+        print("Demo client added: priya (see README for the password).")
+    else:
+        seed(True)
+        print("Seed complete. Users: maya, arjun, nisha, kabir, leena, priya (see README for passwords).")

@@ -21,6 +21,26 @@ def connect() -> sqlite3.Connection:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript((Path(__file__).parent / "schema.sql").read_text(encoding="utf8"))
+    upgrade(conn)
+
+
+def upgrade(conn: sqlite3.Connection) -> None:
+    """Add what newer versions need to a database that already holds work. Safe to run every time."""
+    conn.executescript((Path(__file__).parent / "upgrade.sql").read_text(encoding="utf8"))
+    if not any(col[1] == "parent_id" for col in conn.execute("PRAGMA table_info(comments)")):
+        conn.execute("ALTER TABLE comments ADD COLUMN parent_id TEXT REFERENCES comments(id)")      # set on replies
+    # Firm-only comments. What was written before the flag existed: an outside reviewer's words stay visible to
+    # them, everything a firm member wrote becomes firm-only. Decided once, when the column is added.
+    # Someone whose role was ever changed may have written as a firm member, so theirs stays in the firm.
+    for table, case in (("comments", "comments.case_id"),
+                        ("review_comments", "(SELECT case_id FROM review_requests r WHERE r.id=review_comments.review_id)")):
+        if any(col[1] == "internal" for col in conn.execute(f"PRAGMA table_info({table})")):
+            continue
+        with tx(conn):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN internal INTEGER NOT NULL DEFAULT 1")
+            conn.execute(f"UPDATE {table} SET internal=0 WHERE EXISTS (SELECT 1 FROM memberships m "
+                         f"WHERE m.user_id={table}.author_id AND m.role='invited_reviewer' AND m.case_id={case}) "
+                         f"AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.action='member.role_change' AND a.target_id={table}.author_id AND a.case_id={case})")
 
 
 @contextlib.contextmanager

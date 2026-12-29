@@ -122,6 +122,7 @@ def test_client_cannot_choose_revision_kind_or_note(env, users):
     assert r.status_code == 200
     top = users["arjun"].get(f"/api/branches/{main}/history").json()[0]
     assert top["kind"] == "edit" and "Merged" not in top["note"]
+    assert top["author_id"]                       # history groups typing by person, not by name
 
 
 # ---------------------------------------------------------------- merge base stays fast on long histories

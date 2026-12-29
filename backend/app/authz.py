@@ -7,9 +7,9 @@ from . import clock
 
 ROLE_ACTIONS = {
     "partner": {"read", "comment", "edit", "branch", "request_review", "approve", "merge", "upload",
-                "resolve_conflict", "ai_use", "manage_context", "request_changes", "manage_members", "invite"},
+                "resolve_conflict", "ai_use", "manage_context", "request_changes", "manage_members", "invite", "manage_tasks", "see_internal", "ask_client"},
     "editor": {"read", "comment", "edit", "branch", "request_review", "merge", "upload",
-               "resolve_conflict", "ai_use", "manage_context"},
+               "resolve_conflict", "ai_use", "manage_context", "manage_tasks", "see_internal", "ask_client"},
     "invited_reviewer": {"read", "comment", "request_changes"},
 }
 
@@ -68,6 +68,7 @@ _RESOLVERS = {
     "comment": "SELECT case_id FROM comments WHERE id=?",
     "ai_request": "SELECT case_id FROM ai_requests WHERE id=?",
     "context": "SELECT case_id FROM case_context WHERE id=?",
+    "task": "SELECT case_id FROM tasks WHERE id=?",
     "conflict": "SELECT d.case_id FROM edit_conflicts c JOIN documents d ON d.id=c.document_id WHERE c.id=?",
     "invitation": "SELECT case_id FROM invitations WHERE id=?",
     "finding_correction": "SELECT case_id FROM finding_corrections WHERE id=?",
@@ -103,3 +104,32 @@ def require_partner_now(conn, user_id: str, case_id: str) -> Grant:
     if g.role != "partner":
         raise Forbidden()
     return g
+
+
+def may(conn, user_id: str, action: str, case_id: str) -> bool:
+    try:
+        authorize(conn, user_id, action, case_id)
+        return True
+    except (NotFound, Forbidden, AccessRevoked):
+        return False
+
+
+def partners(conn, case_id: str) -> list[str]:
+    """The partners of a case right now."""
+    return [r["user_id"] for r in conn.execute(
+        "SELECT user_id FROM memberships WHERE case_id=? AND role='partner' AND revoked_at IS NULL ORDER BY id", (case_id,))]
+
+
+# A client is not a member. Holding this gives no action on the case: only answering the questions sent to them.
+def is_client(conn, user_id: str) -> bool:
+    return conn.execute("SELECT 1 FROM client_access WHERE user_id=?", (user_id,)).fetchone() is not None
+
+
+def clients(conn, case_id: str) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT u.id, u.name FROM client_access c JOIN users u ON u.id=c.user_id "
+        "WHERE c.case_id=? AND c.revoked_at IS NULL AND u.active=1 ORDER BY u.name", (case_id,))]
+
+
+def client_has(conn, user_id: str, case_id: str) -> bool:
+    return any(c["id"] == user_id for c in clients(conn, case_id))

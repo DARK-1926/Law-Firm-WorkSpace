@@ -56,3 +56,9 @@ test("on a new branch, its own work stays above what it inherited from main", ()
   const g = groupHistory(list, 30);
   assert.deepStrictEqual(g.map((e) => e.items[0].id), ["b2", "m7"]);
 });
+
+test("two people with the same name keep separate entries", () => {
+  const list = saves(["Priya Sharma", 100], ["Priya Sharma", 101]);
+  list[0].author_id = "u2"; list[1].author_id = "u1";          // newest first
+  assert.strictEqual(groupHistory(list, 60).length, 2);
+});

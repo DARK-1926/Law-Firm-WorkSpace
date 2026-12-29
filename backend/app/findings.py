@@ -2,8 +2,9 @@
 corrections, and the 'which references survive a replacement source' check. No sample-specific values."""
 import datetime
 import re
+from decimal import Decimal
 
-from . import blocks as B, clock, crypto, db, revisions as R
+from . import blocks as B, clock, crypto, db, revisions as R, visibility as V
 
 MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
 MON = "|".join(m + "|" + m[:3] for m in MONTHS.split("|")) + "|Sept"
@@ -49,8 +50,8 @@ def find_dates(sent):
 
 
 def amount_of(m):
-    value = float(m.group("n").replace(",", "")) * SCALE.get((m.group("scale") or "").lower(), 1)
-    return str(int(round(value)))
+    value = Decimal(m.group("n").replace(",", "")) * SCALE.get((m.group("scale") or "").lower(), 1)   # a float overflows on absurd figures
+    return str(int(value.to_integral_value()))
 
 
 def find_notice(sent):
@@ -194,7 +195,7 @@ def build_review_table(conn, case_id) -> list[dict]:
     return rows
 
 
-def reference_check(conn, case_id, file_id) -> dict:
+def reference_check(conn, case_id, file_id, role) -> dict:
     """After a replacement source arrives: for each finding on an older version, say whether the same
     value is still present in the newest version. Matches on kind + value (block ids are unrelated)."""
     vers = conn.execute("SELECT * FROM file_versions WHERE file_id=? ORDER BY version_no", (file_id,)).fetchall()
@@ -217,7 +218,9 @@ def reference_check(conn, case_id, file_id) -> dict:
     new_blocks = crypto.unseal_json(conn, case_id, new["extracted_enc"])["blocks"]
     new_text = " ".join(B.plain(b["markup"]) for b in new_blocks)
     cm = []
-    for c in conn.execute("SELECT c.* FROM comments c JOIN documents d ON d.id=c.document_id WHERE c.case_id=? AND d.file_id=?", (case_id, file_id)):
+    for c in conn.execute("SELECT c.* FROM comments c JOIN documents d ON d.id=c.document_id WHERE c.case_id=? AND d.file_id=? AND c.parent_id IS NULL", (case_id, file_id)):
+        if c["internal"] and not V.sees_internal(role):
+            continue
         present = bool(c["quote"]) and c["quote"] in new_text
         then = next((b for b in R.load_blocks(conn, c["revision_id"]) if b["id"] == c["block_id"]), None) if c["revision_id"] else None
         if present and then is not None:
