@@ -9,7 +9,7 @@ const src = fs.readFileSync(path.join(__dirname, "..", "lib/sync.ts"), "utf8");
 const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 const m = { exports: {} };
 new Function("module", "exports", js)(m, m.exports);
-const { applyServer, makeOp, st } = m.exports;
+const { applyServer, makeOp, placeBlock, st } = m.exports;
 
 const b = (id, markup, type = "paragraph", level = 0) => ({ id, markup, type, level });
 const doc = () => [b("a", "one"), b("b", "two"), b("c", "three")];
@@ -96,4 +96,17 @@ test("one move up sends exactly one move", () => {
   const s = open();
   s.local = [s.local[0], s.local[2], s.local[1]];
   assert.strictEqual(makeOp(s, none).moves.length, 1);
+});
+
+test("dragging a paragraph to another place sends one move", () => {
+  const s = open();
+  s.local = placeBlock(s.local, "c", "a", false);
+  assert.strictEqual(ids(s), "c,a,b");
+  assert.deepStrictEqual(makeOp(s, none).moves, [{ block_id: "c", after_id: null, at_start: true }]);
+});
+
+test("dropping a paragraph where it already is changes nothing", () => {
+  assert.strictEqual(placeBlock(doc(), "b", "b", true), null);
+  assert.strictEqual(placeBlock(doc(), "b", "a", true), null);
+  assert.strictEqual(placeBlock(doc(), "b", "c", false), null);
 });

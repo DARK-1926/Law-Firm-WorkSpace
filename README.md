@@ -130,7 +130,7 @@ edited-over request is not applied, as in demo mode. The key is read from the en
 
 ## 7. Tests and checks
 
-`python run.py test` = `pytest` in `backend/` (150 tests, all passing, about 3 minutes). Each test starts from a copy of a
+`python run.py test` = `pytest` in `backend/` (154 tests, all passing, about 3 minutes; `npm test` in `frontend/` runs 26 more). Each test starts from a copy of a
 freshly seeded database, so tests do not depend on each other.
 
 | File | Covers |
@@ -139,6 +139,7 @@ freshly seeded database, so tests do not depend on each other.
 | `test_task2_editor.py` | DOCX/PDF import and export, review table, source links, v2 handling, lawyer corrections, comments |
 | `test_task3_realtime.py` | sync, presence, offline merge/conflict, retry de-duplication, access removal, socket cut-off |
 | `test_task4_merge.py` | immutable revisions, 3-way merge, conflicts, open comments on conflicts, revision comparison, review states, approval binding, second merge, crash/rollback |
+| `test_places_and_moves.py` | who is working in which paragraph (and that it goes when access is removed); a new paragraph follows a moved neighbour |
 | `test_task5_ai.py` | request states, late/duplicate/stale replies, cancel+retry, permission and context checks, no text in logs |
 | `test_review_safety.py` | what a merge changes (deleted and combined clauses), open conflicts block approval, cancelled invitations, selections that move, change notes, uploads in the review table, Word lists and links |
 | `test_regressions.py`, `test_activity_names.py` | earlier fixed bugs; activity-log names |
@@ -148,12 +149,12 @@ freshly seeded database, so tests do not depend on each other.
 Frontend checks: `cd frontend && npm test && npx tsc --noEmit && npm run build` (`npm test` covers the bold/italic markup and cursor rules, and the rules that stop another person's save from undoing your unsent typing or deletions). To use another port, set `APP_PORT` before `python run.py start`.
 
 **Timing measured** (real server + real WebSocket, 2 users, 15 edits, same laptop): edit-to-other-user median 38.7 ms,
-95th percentile about 43 ms. This is send-to-receive on the server path; the editor also waits 400 ms after the last keystroke before sending, so on screen the other person sees a change after roughly 0.45 s. Local only; no network or large-document figures were measured.
+95th percentile about 43 ms. This is send-to-receive on the server path; the editor also waits for a 1.2 s pause in typing (at most 3 s) before sending, so on screen the other person sees a change after roughly 1.2 to 3 s; adding, moving and deleting paragraphs are sent at once. Local only; no network or large-document figures were measured.
 
 ## 8. The connected check by hand (UI)
 
 1. `python run.py seed`, `python run.py start`. Tab A: sign in as **arjun**; tab B: **nisha**. Both open *Sahyadri acquisition > Documents >
-   01_acquisition_agreement_v1.docx > Open editor*. Type in one tab; the other updates; the pill shows "Saving..." then "Saved" only after the server confirms; presence chips show who is online.
+   01_acquisition_agreement_v1.docx > Open editor*. Type in one tab; the other updates; the pill shows "Saving..." then "Saved" only after the server confirms; presence chips show who is online, and the paragraph each other person is working in is outlined with their name (click their name at the top to go there). Drag the handle left of a paragraph to move it. In *History*, one person's typing is one entry until they pause (10 s to 10 min, your choice); every save is still kept inside it.
    Sign in as **leena**: Sahyadri is not listed, and its ids return "not found".
 2. Editor > "History" tab > "Branch from here" (make two branches), then change the same clause differently on each (switch branches with the chips at the top). Sign in as **kabir** and comment on a sentence (the comment keeps its block and source position).
 3. *Reviews* tab: create a review (source branch into target branch), "Submit for review", "Prepare merge preview". The preview lists what merging would change in the target (deleted, changed and added clauses, with open comments) and any sentence combined from both drafts. Resolve each conflict (a reason is required), sign in as **maya**, approve. Then edit one branch: the preview and the approval are withdrawn (a yellow note says why, "Merge now" disappears and the old approval shows as superseded). Prepare a fresh preview, choose again if the clashing wording changed, approve again, merge. An unresolved editing conflict on either branch also blocks approval. (Editor > History: "Save version" stores a change note; "Compare with latest" shows a word-level comparison.)

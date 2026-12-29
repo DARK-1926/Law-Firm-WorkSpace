@@ -33,6 +33,10 @@ Considered:
 * Offline: the client keeps unsent edits in `localStorage` and replays with the same `op_id`; a paragraph deleted on the client stays deleted when newer server text arrives (`frontend/lib/sync.ts`, `frontend/tests/sync.test.cjs`). Delay/arrival-order tests are possible (arrival order changes which one is "current" and which one becomes the merge/conflict); the tests `test_offline_same_sentence_different_words_merge_in_either_order` and `test_offline_same_words_conflict_keeps_both_texts` run both orders.
 * Difference from branch merging: collaboration = many people, same branch, small ops auto-combined or conflict box; merging = two **branches**, three-way against the lowest common ancestor revision, needs review + partner approval.
 
+Order inside one op: changes, restyles, **moves, then inserts**, then deletes, so a new paragraph is placed after its neighbour's new position. The editor sends typing after a 1.2 s pause (3 s at most) and structural changes at once. History is grouped on screen only (one entry per person until they pause); every revision is kept.
+
+**Who is working where:** over the same WebSocket a client sends `{type:"focus", branch_id, block_id|null}`; the server re-checks read access, keeps it in memory only (never stored or audited) and adds `places:[{name,user_id,block_id}]` to the `presence` message.
+
 Limitations (will be repeated in README): block moves are last-writer-wins; two users moving the same block differently keep the later move; no rich-text per-character CRDT.
 
 ## 3. Data model (SQLite)
@@ -114,7 +118,7 @@ Passwords scrypt; session tokens random 256-bit, only SHA-256 stored; login rate
 The ten required answers are handwritten and submitted separately; the task-page questions: Task1 authorize()/memberships table (alternative: ACL per document, rejected - more rows, easier to forget a check) / revoke = `revoked_at` read on every call + socket close / downloads cannot be recalled. Task2 block_id + branch_id + source_version_id; comments by block id (alternative: character offsets, break on edits); formatting preserved = headings, bullet/number lists, bold, italic, Hindi; not preserved: fonts, tables, images, tracked changes (shown in a banner). Task3 3-way merge, conflict box when overlapping. Task4 revisions DAG + approvals bound to hashes. Task5 states + generation token.
 
 ## 12. Test map
-Every rule has a named test in `backend/tests/` (150 tests; `python run.py test`). Main ones:
+Every rule has a named test in `backend/tests/` (154 tests; `python run.py test`). Main ones:
 
 | Rule | Test |
 |---|---|

@@ -15,6 +15,7 @@ class Conn:
         self.user_id = None
         self.user_name = None
         self.branch_ids: set[str] = set()
+        self.places: dict[str, str] = {}      # branch_id -> paragraph this tab is working in (memory only, never stored)
 
 
 class Hub:
@@ -66,10 +67,14 @@ class Hub:
             pass
 
     async def presence(self, branch_id):
-        users = sorted({c.user_name for c in self.conns if branch_id in c.branch_ids})
+        here = [c for c in self.conns if branch_id in c.branch_ids]
+        users = sorted({c.user_name for c in here})
+        places = sorted({(c.user_name, c.user_id, c.places[branch_id]) for c in here if branch_id in c.places})
+        msg = {"type": "presence", "branch_id": branch_id, "users": users,
+               "places": [{"name": n, "user_id": u, "block_id": b} for n, u, b in places]}
         for c in list(self.conns):
             if branch_id in c.branch_ids:
-                await self.send(c, {"type": "presence", "branch_id": branch_id, "users": users})
+                await self.send(c, msg)
 
     async def push_branch(self, branch_id, origin=None):
         """Send the current head to every subscriber that STILL has read access (re-authorized per receiver)."""
@@ -84,7 +89,9 @@ class Hub:
                     snap = await run_in_threadpool(self.snapshot, c.user_id, branch_id)
                 except (NotFound, Forbidden, AccessRevoked):
                     c.branch_ids.discard(branch_id)
+                    c.places.pop(branch_id, None)
                     await self.send(c, {"type": "access_revoked", "branch_id": branch_id})
+                    await self.presence(branch_id)
                     continue
                 snap["type"] = "update"
                 snap["origin"] = origin
@@ -140,6 +147,7 @@ class Hub:
                     role, its_case = await run_in_threadpool(self.role_in_case_of, user_id, b)
                 except (NotFound, Forbidden, AccessRevoked):
                     c.branch_ids.discard(b)
+                    c.places.pop(b, None)
                     await self.send(c, {"type": "access_revoked", "branch_id": b, "case_id": case_id})
                     await self.presence(b)
                     continue
@@ -191,7 +199,26 @@ class Hub:
                     await self.presence(bid)
                 elif t == "unsubscribe":
                     c.branch_ids.discard(bid)
+                    c.places.pop(bid, None)
                     await self.presence(bid)
+                elif t == "focus":                      # "I am working in this paragraph"
+                    block = msg.get("block_id")
+                    if not isinstance(bid, str) or bid not in c.branch_ids or not (block is None or (isinstance(block, str) and len(block) <= 80)):
+                        continue
+                    try:
+                        await run_in_threadpool(self.role_in_case_of, c.user_id, bid)
+                    except (NotFound, Forbidden, AccessRevoked):
+                        c.branch_ids.discard(bid)
+                        c.places.pop(bid, None)
+                        await self.send(c, {"type": "access_revoked", "branch_id": bid})
+                        await self.presence(bid)
+                        continue
+                    if c.places.get(bid) != block:
+                        if block is None:
+                            c.places.pop(bid, None)
+                        else:
+                            c.places[bid] = block
+                        await self.presence(bid)
                 elif t == "op":
                     try:
                         res = await run_in_threadpool(self.apply, c.user_id, bid, op)

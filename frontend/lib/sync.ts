@@ -105,3 +105,14 @@ export function applyServer(c: SyncState, sb: Block[]): void {
   });
   c.local = order;
 }
+
+// Drag and drop: the list with paragraph `id` put just before or after `targetId`; null when nothing would change.
+export function placeBlock(list: Block[], id: string, targetId: string, after: boolean): Block[] | null {
+  const moving = list.find((b) => b.id === id);
+  if (!moving || id === targetId) return null;
+  const rest = list.filter((b) => b.id !== id);
+  const at = rest.findIndex((b) => b.id === targetId);
+  if (at < 0) return null;
+  rest.splice(after ? at + 1 : at, 0, moving);
+  return rest.some((b, i) => b !== list[i]) ? rest : null;
+}

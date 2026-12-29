@@ -2,12 +2,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, applyStyle, download, editOffset, fmtTime, fromEdit, hasBrokenTag, moveCaret, plain, plainOffset, toEdit } from "../lib/api";
 import { useSharedDoc, Block } from "../lib/useSharedDoc";
+import { useBlockDrag } from "../lib/useBlockDrag";
 import { initials, tint } from "../lib/people";
+import { groupHistory, Entry } from "../lib/history";
 import AIPanel from "./AIPanel";
 import SourcePanel from "./SourcePanel";
 import Icon from "../lib/icons";
 
 const TYPES = [["paragraph", "Paragraph"], ["title", "Title"], ["heading|1", "Heading 1"], ["heading|2", "Heading 2"], ["heading|3", "Heading 3"], ["bullet", "Bullet"], ["number", "Numbered"]];
+// history counts typing as one entry until the person stops for this long
+const PAUSES: [number, string][] = [[10, "10 seconds"], [30, "30 seconds"], [120, "2 minutes"], [600, "10 minutes"]];
 const STATUS_LABEL: any = { connecting: "Connecting…", saved: "Saved", saving: "Saving…", offline: "Offline - unsent changes kept here", revoked: "Access removed", error: "Not saved - see message" };
 
 function selectionOf(blockId: string, markup: string) {
@@ -62,6 +66,7 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
   const [tab, setTab] = useState<"source" | "comments" | "ai" | "history">("source");
   const [focus, setFocus] = useState<Block | null>(null);
   const [history, setHistory] = useState<any[]>([]);
+  const [pause, setPause] = useState(30);
   const [composeFor, setComposeFor] = useState<{ blockId: string; start?: number; end?: number; quote: string } | null>(null);
   const [commentText, setCommentText] = useState("");
   useEffect(() => {
@@ -88,7 +93,17 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
   useEffect(() => { loadInfo(); loadHistory(); /* eslint-disable-next-line */ }, [branchId, doc.revision, doc.tick, doc.roleStamp, doc.conflicts.map((c: any) => c.id).join()]);
 
   const canEdit = info && info.role !== "invited_reviewer" && !doc.revoked;
+  const { drag, start: startDrag } = useBlockDrag(doc.blocks.map((b) => b.id), doc.moveTo);
+  const onGripKey = (e: React.KeyboardEvent<HTMLButtonElement>, id: string) => {
+    const dir = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+    if (!dir) return;
+    e.preventDefault();
+    doc.move(id, dir);
+    setTimeout(() => document.querySelector<HTMLButtonElement>(`#blk-${id} .grip`)?.focus(), 30);
+  };
   const canComment = !!info && !doc.revoked;
+  const others = doc.places.filter((p) => p.user_id !== me.id);
+  const goTo = (blockId: string) => document.getElementById("blk-" + blockId)?.scrollIntoView({ behavior: "smooth", block: "center" });
   const commentsByBlock = useMemo(() => { const m: any = {}; (info?.comments || []).forEach((c: any) => (m[c.block_id] = [...(m[c.block_id] || []), c])); return m; }, [info]);
 
   const wrap = (b: Block, tag: "b" | "i") => {
@@ -128,28 +143,47 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
   const saveVersion = async () => {
     try { await api(`/api/branches/${branchId}/versions`, { body: { note } }); setNote(""); loadHistory(); } catch (e: any) { setErr(e.message); }
   };
-  // a run of autosaves by one person is shown as its newest version, with the rest folded away
-  const runs: any[][] = [];
-  history.forEach((h) => {
-    const run = runs[runs.length - 1];
-    if (run && h.kind === "edit" && run[0].kind === "edit" && run[0].author === h.author) run.push(h); else runs.push([h]);
-  });
+  const entries = useMemo(() => groupHistory(history, pause), [history, pause]);
+  const compare = async (a: string, b: string, label: string) => {
+    try { setCmp({ ...(await api(`/api/revisions/${a}/compare/${b}`)), label }); } catch (e: any) { setCmp({ error: e.message }); }
+  };
+
+  const versionActions = (h: any) => (
+    <>
+      <div className="row">
+        {canEdit && <><button className="ghost small" onClick={async () => { try { await api(`/api/branches/${branchId}/restore`, { body: { revision_id: h.id } }); doc.resubscribe(); loadHistory(); } catch (e: any) { setErr(e.message); } }}>Restore as new version</button>
+          <button className="ghost small" onClick={() => setNewBranch(h.id)}>Branch from here</button></>}
+        {h.id !== history[0]?.id && <button className="ghost small" onClick={() => compare(h.id, history[0].id, `#${h.seq} -> latest`)}>Compare with latest</button>}
+      </div>
+      {newBranch === h.id && info && (
+        <div className="row"><input placeholder="new branch name" aria-label="Name for the branch from this version" id="nbname" autoFocus />
+          <button onClick={async () => { const n = (document.getElementById("nbname") as HTMLInputElement).value; try { const r = await api(`/api/documents/${info.document.id}/branches`, { body: { name: n, from_revision_id: newBranch } }); go("#/branch/" + r.id); } catch (e: any) { setErr(e.message); } }}>Create branch</button></div>
+      )}
+    </>
+  );
 
   const renderVersion = (h: any) => (
-                <div className="hist">
-                  <div><span className="seq">#{h.seq}{h.branch_id !== branchId && h.branch ? ` of ${h.branch}` : ""}</span> <b>{h.kind}</b> by {h.author}</div>
-                  <div className="small">{fmtTime(h.created_at)}{h.note ? ", " + h.note : ""}{h.parents.length > 1 ? ", merged " + h.parents.length + " drafts" : ""}</div>
-                  <div className="row">
-                    {canEdit && <><button className="ghost small" onClick={async () => { try { await api(`/api/branches/${branchId}/restore`, { body: { revision_id: h.id } }); doc.resubscribe(); loadHistory(); } catch (e: any) { setErr(e.message); } }}>Restore as new version</button>
-                      <button className="ghost small" onClick={() => setNewBranch(h.id)}>Branch from here</button></>}
-                    {h.id !== history[0]?.id && <button className="ghost small" onClick={async () => { try { const d = await api(`/api/revisions/${h.id}/compare/${history[0].id}`); setCmp({ ...d, label: `#${h.seq} -> latest` }); } catch (e: any) { setCmp({ error: e.message }); } }}>Compare with latest</button>}
-                  </div>
-                  {newBranch === h.id && info && (
-                    <div className="row"><input placeholder="new branch name" aria-label="Name for the branch from this version" id="nbname" autoFocus />
-                      <button onClick={async () => { const n = (document.getElementById("nbname") as HTMLInputElement).value; try { const r = await api(`/api/documents/${info.document.id}/branches`, { body: { name: n, from_revision_id: newBranch } }); go("#/branch/" + r.id); } catch (e: any) { setErr(e.message); } }}>Create branch</button></div>
-                  )}
-                </div>
+    <div className="hist">
+      <div><span className="seq">#{h.seq}{h.branch_id !== branchId && h.branch ? ` of ${h.branch}` : ""}</span> <b>{h.kind}</b> by {h.author}</div>
+      <div className="small">{fmtTime(h.created_at)}{h.note ? ", " + h.note : ""}{h.parents.length > 1 ? ", merged " + h.parents.length + " drafts" : ""}</div>
+      {versionActions(h)}
+    </div>
   );
+
+  // several saves made without a pause: one entry, with each save folded inside
+  const renderEntry = (e: Entry) => {
+    const last = e.items[0], first = e.items[e.items.length - 1];
+    const at = (t: number) => new Date(t * 1000).toLocaleTimeString();
+    return (
+      <div className="hist">
+        <div><span className="seq">#{first.seq} to #{last.seq}{last.branch_id !== branchId && last.branch ? ` of ${last.branch}` : ""}</span> <b>typing</b> by {last.author}</div>
+        <div className="small">{new Date(e.from * 1000).toLocaleDateString()}, {at(e.from)} to {at(e.to)}, {e.items.length} saves</div>
+        {e.before && <div className="row"><button className="ghost small" onClick={() => compare(e.before!, last.id, `${at(e.from)} to ${at(e.to)}${e.mixed ? " (includes others' edits from that time)" : ""}`)}>Show changes</button></div>}
+        {versionActions(last)}
+        <details className="more"><summary>Each save</summary>{e.items.slice(1).map((h) => <div key={h.id}>{renderVersion(h)}</div>)}</details>
+      </div>
+    );
+  };
 
   if (doc.revoked) {
     return (
@@ -173,7 +207,12 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
 
       <div className="statusbar">
         <span className={"pill " + doc.status} role="status" aria-live="polite" title="Saved appears only after the server confirms">{STATUS_LABEL[doc.status]}</span>
-        <span className="presence">Online: {doc.status === "offline" ? "not known while offline" : doc.presence.map((p) => <span className="person" key={p}><span className="avatar" aria-hidden="true" style={{ background: tint(p) }}>{initials(p)}</span>{p}{p === me.name ? " (you)" : ""}</span>)}</span>
+        <span className="presence">Online: {doc.status === "offline" ? "not known while offline" : doc.presence.map((p) => {
+          const at = others.find((o) => o.name === p && doc.blocks.some((b) => b.id === o.block_id));
+          const face = <><span className="avatar" aria-hidden="true" style={{ background: tint(p) }}>{initials(p)}</span>{p}{p === me.name ? " (you)" : ""}</>;
+          return at ? <button type="button" className="person go" key={p} title={`Go to where ${p} is working`} onClick={() => goTo(at.block_id)}>{face}</button>
+            : <span className="person" key={p}>{face}</span>;
+        })}</span>
         <span className="grow" />
         <button className={doc.forcedOffline ? "" : "ghost"} onClick={() => doc.setOffline(!doc.forcedOffline)}>{doc.forcedOffline ? "Go online" : "Go offline (demo)"}</button>
         <button className="ghost" onClick={() => download(`/api/branches/${branchId}/export`, "export.docx")}>Export DOCX</button>
@@ -227,17 +266,23 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
             <span className="grow" />
             <span className="small">{!cur ? (canEdit ? "Click a paragraph to edit" : "Click a paragraph to comment on it") : cur.src ? <span title="Position in the imported source">src {cur.src}</span> : null}</span>
           </div>
-          <div className="paper">
+          <div className={"paper" + (canEdit ? " editable" : "") + (drag ? " dragging" : "")}>
             {doc.blocks.map((b) => {
               const formatted = /<[bi]>/.test(b.markup);
               const count = (commentsByBlock[b.id] || []).length;
+              const here = Array.from(new Set(others.filter((p) => p.block_id === b.id).map((p) => p.name)));
               return (
-                <div key={b.id} id={"blk-" + b.id} className={`block t-${b.type} l${b.level}` + (formatted ? " formatted" : "") + (focus?.id === b.id ? " focus" : "")}>
+                <div key={b.id} id={"blk-" + b.id} className={`block t-${b.type} l${b.level}` + (formatted ? " formatted" : "") + (focus?.id === b.id ? " focus" : "")
+                  + (drag?.id === b.id ? " lifted" : "") + (drag && drag.over === b.id && drag.id !== b.id ? (drag.after ? " dropAfter" : " dropBefore") : "") + (here.length ? " peer" : "")}
+                  style={here.length ? ({ "--peer": tint(here[0]) } as React.CSSProperties) : undefined}>
+                  {here.length > 0 && <div className="whoHere">{here.map((n) => <span key={n} style={{ background: tint(n) }}>{n}</span>)}</div>}
+                  {canEdit && <button type="button" className="grip" title="Drag to move this paragraph (or press the up and down arrow keys)" aria-label="Move this paragraph"
+                    onPointerDown={startDrag(b.id)} onKeyDown={(e) => onGripKey(e, b.id)}><span aria-hidden="true">⠿</span></button>}
                   {/* Three layers in one grid cell: a hidden copy that sets the height, the edit box, and the formatted view. */}
                   <div className="body">
                     <div className="sizer" aria-hidden="true">{toEdit(b.markup) + "\u200b"}</div>
                     <ParagraphBox id={"ta-" + b.id} aria-label="Paragraph text" placeholder="Empty paragraph" rows={1} readOnly={!canEdit} value={toEdit(b.markup)}
-                      onFocus={() => setFocus(b)} onKeyDown={(e) => onEnter(e, b)} onChange={(e) => doc.edit(b.id, fromEdit(e.target.value))} />
+                      onFocus={() => { setFocus(b); doc.setPlace(b.id); }} onBlur={() => doc.saveNow()} onKeyDown={(e) => onEnter(e, b)} onChange={(e) => doc.edit(b.id, fromEdit(e.target.value))} />
                     {formatted && <div className="view" dangerouslySetInnerHTML={{ __html: b.markup }}
                       onMouseUp={(e) => { if (e.button === 0) editFormatted(e.currentTarget, b.id, b.markup); }} />}
                   </div>
@@ -308,12 +353,12 @@ export default function Editor({ branchId, me, go }: { branchId: string; me: any
                   <input placeholder="What changed? (change note)" aria-label="Change note" value={note} onChange={(e) => setNote(e.target.value)} />
                   <button className="ghost" disabled={!note.trim() || doc.status !== "saved"} onClick={saveVersion}>Save version</button>
                 </div>)}
-              {runs.map((run) => (
-                <div key={run[0].id}>
-                  {renderVersion(run[0])}
-                  {run.length > 1 && <details className="more"><summary>{run.length - 1} earlier autosave(s) by {run[0].author}</summary>{run.slice(1).map((h) => <div key={h.id}>{renderVersion(h)}</div>)}</details>}
-                </div>
-              ))}
+              <label className="row small">One entry until typing stops for
+                <select aria-label="Pause that starts a new history entry" value={pause} onChange={(e) => setPause(Number(e.target.value))}>
+                  {PAUSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+              </label>
+              {entries.map((e) => <div key={e.key}>{e.items.length > 1 ? renderEntry(e) : renderVersion(e.items[0])}</div>)}
             </div>
           )}
         </div>

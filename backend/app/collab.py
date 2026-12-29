@@ -107,6 +107,14 @@ def apply_op(conn, user_id: str, branch_id: str, op: dict, *, action="edit", in_
                 if isinstance(lvl, bool) or not isinstance(lvl, int) or not 0 <= lvl <= 6:
                     raise BadOp("bad heading level", blk["id"])
                 blk["type"] = ch["type"]; blk["level"] = lvl; touched.append(blk["id"])
+        # moves come first: a new paragraph is placed after its neighbour, which may itself have just moved
+        for mv in op.get("moves", []):
+            bid, after = mv.get("block_id"), mv.get("after_id")
+            if bid in order:
+                order.remove(bid)
+                order.insert(order.index(after) + 1 if after in order else (0 if mv.get("at_start") else len(order)), bid)
+                touched.append(bid)
+                moved.add(bid)
         for ins in op.get("inserts", []):
             nb = ins.get("block") or {}
             _valid_block(nb)
@@ -130,13 +138,6 @@ def apply_op(conn, user_id: str, branch_id: str, op: dict, *, action="edit", in_
                 del by_id[blk["id"]]; order.remove(blk["id"]); touched.append(blk["id"])
             else:
                 conflicts.append(_conflict(conn, g.case_id, doc_id, branch_id, blk["id"], d.get("base", ""), blk["markup"], None, user_id, "delete_vs_edit"))
-        for mv in op.get("moves", []):
-            bid, after = mv.get("block_id"), mv.get("after_id")
-            if bid in order:
-                order.remove(bid)
-                order.insert(order.index(after) + 1 if after in order else (0 if mv.get("at_start") else len(order)), bid)
-                touched.append(bid)
-                moved.add(bid)
         new_blocks = [by_id[i] for i in order]
         rev_id, seq = head, None
         if touched:
